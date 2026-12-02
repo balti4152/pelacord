@@ -251,7 +251,14 @@ export function App(): JSX.Element {
 	return (
 		<>
 			<WindowControls />
-			<AppBackground background={state.settings.background ?? DEFAULT_BACKGROUND} animated={state.settings.animatedBackground !== false} paused={worldOpen} variant="app" />
+			<AppBackground
+				background={state.settings.background ?? DEFAULT_BACKGROUND}
+				animated={state.settings.animatedBackground !== false}
+				paused={worldOpen}
+				variant="app"
+				// Pelaflix tiñe el fondo de rojo y Música de verde (con fundido).
+				mood={moviesOpen ? 'movies' : musicOpen ? 'music' : null}
+			/>
 			<div className={`app-shell${isDesktop() ? ' is-desktop' : ''}${showMembers ? '' : ' is-members-hidden'}`}>
 				<ChannelSidebar
 					view={worldOpen ? 'world' : moviesOpen ? 'movies' : musicOpen ? 'music' : showStage ? 'call' : 'chat'}
