@@ -86,6 +86,10 @@ function onMessage(socket, raw) {
 	if (type === 'hello') {
 		const current = socketIds.get(socket);
 		if (current) return;
+		if (socket.accountId && socket.accountId !== from) {
+			socket.close(4003, 'cuenta');
+			return;
+		}
 		socketIds.set(socket, from);
 		const previous = peers.get(from);
 		peers.set(from, socket);
@@ -293,6 +297,153 @@ async function trimMusic() {
 	}
 }
 
+// ---------- Cuentas ----------
+//
+// Mail + usuario + contraseña, sin verificar el mail. Para CREAR una cuenta hace falta el código
+// de invitación (la clave del grupo); para ENTRAR alcanza con mail o usuario y contraseña, así se
+// puede usar la misma cuenta desde cualquier lado. Las contraseñas se guardan con scrypt y las
+// sesiones como hash del token. Todo en un JSON chico (es un grupo de amigos).
+
+const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE || '/var/lib/pelacord/accounts.json';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/;
+const USERNAME = /^[\p{L}\p{N}_.-]{3,24}$/u;
+let accounts = {accounts: [], sessions: {}};
+try {
+	accounts = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+} catch {
+	// primera vez
+}
+
+let saving = Promise.resolve();
+function saveAccounts() {
+	const data = JSON.stringify(accounts);
+	saving = saving.then(async () => {
+		const tmp = `${ACCOUNTS_FILE}.tmp`;
+		await fs.promises.writeFile(tmp, data, {mode: 0o600});
+		await fs.promises.rename(tmp, ACCOUNTS_FILE);
+	}).catch((error) => log('no se pudieron guardar las cuentas', String(error)));
+	return saving;
+}
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const scrypt = (password, salt) => new Promise((resolve, reject) => {
+	crypto.scrypt(password, salt, 64, {N: 16384, r: 8, p: 1}, (error, key) => (error ? reject(error) : resolve(key)));
+});
+
+function accountFromToken(token) {
+	if (typeof token !== 'string' || token.length < 20) return null;
+	const id = accounts.sessions[hashToken(token)];
+	return id ? accounts.accounts.find((account) => account.id === id) ?? null : null;
+}
+
+function tokenOf(req, url) {
+	const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization || ''))?.[1];
+	return bearer || req.headers['x-pelacord-token'] || url.searchParams.get('token') || '';
+}
+
+function publicAccount(account, token) {
+	return {id: account.id, email: account.email, username: account.username, color: account.color, ...(token ? {token} : {})};
+}
+
+function newSession(account) {
+	const token = crypto.randomBytes(32).toString('base64url');
+	accounts.sessions[hashToken(token)] = account.id;
+	return token;
+}
+
+/** Intentos fallidos por IP: 10 cada 10 minutos. */
+const failures = new Map();
+function tooManyFailures(ip) {
+	const now = Date.now();
+	const entry = failures.get(ip);
+	if (!entry || now - entry.since > 10 * 60 * 1000) return false;
+	return entry.count >= 10;
+}
+function failed(ip) {
+	const now = Date.now();
+	const entry = failures.get(ip);
+	if (!entry || now - entry.since > 10 * 60 * 1000) failures.set(ip, {since: now, count: 1});
+	else entry.count += 1;
+}
+
+function readJson(req, limit = 16 * 1024) {
+	return new Promise((resolve) => {
+		let body = '';
+		req.setEncoding('utf8');
+		req.on('data', (chunk) => {
+			body += chunk;
+			if (body.length > limit) {
+				req.destroy();
+				resolve(null);
+			}
+		});
+		req.on('end', () => {
+			try {
+				resolve(JSON.parse(body));
+			} catch {
+				resolve(null);
+			}
+		});
+		req.on('error', () => resolve(null));
+	});
+}
+
+function sendJson(res, status, value) {
+	res.writeHead(status, {'content-type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
+}
+
+async function register(req, res, ip) {
+	const body = await readJson(req);
+	if (!body) return sendJson(res, 400, {error: 'Pedido inválido'});
+	if (tooManyFailures(ip)) return sendJson(res, 429, {error: 'Demasiados intentos. Probá en unos minutos.'});
+	if (!keyOk(body.invite)) {
+		failed(ip);
+		return sendJson(res, 403, {error: 'El código de invitación no es correcto'});
+	}
+	const email = String(body.email || '').trim().toLowerCase();
+	const username = String(body.username || '').trim();
+	const password = String(body.password || '');
+	if (!EMAIL.test(email)) return sendJson(res, 400, {error: 'Ese mail no parece válido'});
+	if (!USERNAME.test(username)) return sendJson(res, 400, {error: 'El usuario tiene que tener de 3 a 24 letras, números, punto, guion o guion bajo'});
+	if (password.length < 6 || password.length > 200) return sendJson(res, 400, {error: 'La contraseña tiene que tener al menos 6 caracteres'});
+	if (accounts.accounts.some((account) => account.email === email)) return sendJson(res, 409, {error: 'Ya hay una cuenta con ese mail'});
+	if (accounts.accounts.some((account) => account.username.toLowerCase() === username.toLowerCase())) return sendJson(res, 409, {error: 'Ese usuario ya está tomado'});
+	// Quien ya usaba PelaCord se queda con su id: así sus mensajes y su perfil siguen siendo suyos.
+	const wanted = typeof body.id === 'string' && UUID.test(body.id) && !accounts.accounts.some((account) => account.id === body.id) ? body.id : null;
+	const salt = crypto.randomBytes(16).toString('base64');
+	const account = {
+		id: wanted ?? crypto.randomUUID(),
+		email,
+		username,
+		color: typeof body.color === 'string' && body.color.length <= 40 ? body.color : `hsl(${crypto.randomInt(360)}, 62%, 48%)`,
+		salt,
+		hash: (await scrypt(password, salt)).toString('base64'),
+		createdAt: Date.now(),
+	};
+	accounts.accounts.push(account);
+	const token = newSession(account);
+	await saveAccounts();
+	log('cuenta nueva', account.username);
+	sendJson(res, 201, publicAccount(account, token));
+}
+
+async function login(req, res, ip) {
+	const body = await readJson(req);
+	if (!body) return sendJson(res, 400, {error: 'Pedido inválido'});
+	if (tooManyFailures(ip)) return sendJson(res, 429, {error: 'Demasiados intentos. Probá en unos minutos.'});
+	const who = String(body.login || '').trim().toLowerCase();
+	const account = accounts.accounts.find((item) => item.email === who || item.username.toLowerCase() === who);
+	const hash = await scrypt(String(body.password || ''), account?.salt ?? 'x');
+	if (!account || !crypto.timingSafeEqual(hash, Buffer.from(account.hash, 'base64'))) {
+		failed(ip);
+		return sendJson(res, 401, {error: 'Mail, usuario o contraseña incorrectos'});
+	}
+	const token = newSession(account);
+	await saveAccounts();
+	sendJson(res, 200, publicAccount(account, token));
+}
+
 // ---------- HTTP ----------
 
 const server = http.createServer((req, res) => {
@@ -301,10 +452,31 @@ const server = http.createServer((req, res) => {
 		res.writeHead(200, {'content-type': 'text/plain'}).end('ok\n');
 		return;
 	}
-	if (!keyOk(req.headers['x-pelacord-key'] || url.searchParams.get('key'))) {
+	const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+	if (url.pathname === '/account/register' && req.method === 'POST') {
+		register(req, res, ip).catch(() => sendJson(res, 500, {error: 'Error del servidor'}));
+		return;
+	}
+	if (url.pathname === '/account/login' && req.method === 'POST') {
+		login(req, res, ip).catch(() => sendJson(res, 500, {error: 'Error del servidor'}));
+		return;
+	}
+	// Todo lo demás: con la clave del grupo o con la sesión de una cuenta.
+	const account = accountFromToken(tokenOf(req, url));
+	if (!account && !keyOk(req.headers['x-pelacord-key'] || url.searchParams.get('key'))) {
 		res.writeHead(401).end();
 		req.resume();
 		return;
+	}
+	if (url.pathname === '/account/me' && req.method === 'GET') {
+		if (!account) return sendJson(res, 401, {error: 'Sin sesión'});
+		return sendJson(res, 200, publicAccount(account));
+	}
+	if (url.pathname === '/account/logout' && req.method === 'POST') {
+		const token = tokenOf(req, url);
+		if (token) delete accounts.sessions[hashToken(token)];
+		void saveAccounts();
+		return sendJson(res, 200, {ok: true});
 	}
 	const file = /^\/f\/([\w-]{1,80})(\/file\/[^/]+)$/.exec(url.pathname);
 	if (file && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -342,11 +514,16 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({noServer: true, maxPayload: 16 * 1024 * 1024});
 server.on('upgrade', (req, socket, head) => {
 	const url = new URL(req.url, 'http://localhost');
-	if (url.pathname !== '/mesh' || !keyOk(url.searchParams.get('key'))) {
+	const account = url.pathname === '/mesh' ? accountFromToken(url.searchParams.get('token')) : null;
+	if (url.pathname !== '/mesh' || (!account && !keyOk(url.searchParams.get('key')))) {
 		socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
 		return;
 	}
-	wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
+	wss.handleUpgrade(req, socket, head, (ws) => {
+		// Entró con una cuenta: sólo puede presentarse como esa cuenta.
+		ws.accountId = account?.id ?? null;
+		wss.emit('connection', ws);
+	});
 });
 
 wss.on('connection', (socket) => {

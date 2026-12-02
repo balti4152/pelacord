@@ -387,7 +387,19 @@ function startServer() {
 // ---------- Servidor central ----------
 
 const DEFAULT_SERVER_URL = 'https://137-131-148-28.sslip.io';
-let serverConfig = {url: DEFAULT_SERVER_URL, key: ''};
+// Clave del grupo incluida en el instalador (decisión del dueño: es para él y unos amigos). Así se conecta
+// sola, sin pegar nada. Vive en electron/server-key.json, que NO se sube a git (el repo es público):
+// se empaqueta en el instalador. Sin ese archivo, la clave se pega en Ajustes > Servidor.
+function loadBundledServerKey() {
+	try {
+		return String(JSON.parse(fs.readFileSync(path.join(__dirname, 'server-key.json'), 'utf8')).key || '');
+	} catch {
+		return '';
+	}
+}
+const DEFAULT_SERVER_KEY = loadBundledServerKey();
+/** key: clave del grupo (vieja forma de entrar). token/account: la sesión de la cuenta. */
+let serverConfig = {url: DEFAULT_SERVER_URL, key: DEFAULT_SERVER_KEY, token: '', account: null};
 let serverSocket = null;
 let serverRetry = null;
 let serverDelay = 2000;
@@ -402,11 +414,22 @@ function loadServerConfig() {
 		const saved = JSON.parse(fs.readFileSync(serverConfigPath(), 'utf8'));
 		serverConfig = {
 			url: typeof saved.url === 'string' && saved.url ? saved.url : DEFAULT_SERVER_URL,
-			key: typeof saved.key === 'string' ? saved.key : '',
+			key: typeof saved.key === 'string' && saved.key ? saved.key : DEFAULT_SERVER_KEY,
+			token: typeof saved.token === 'string' ? saved.token : '',
+			account: saved.account && typeof saved.account.id === 'string' ? saved.account : null,
 		};
 	} catch {
 		// sin configuración guardada
 	}
+}
+
+function saveServerConfig() {
+	fs.writeFileSync(serverConfigPath(), JSON.stringify(serverConfig));
+}
+
+/** ¿Hay con qué entrar al servidor? (sesión de cuenta o clave del grupo) */
+function serverAuthed() {
+	return Boolean(serverConfig.token || serverConfig.key);
 }
 
 function serverAddress() {
@@ -422,7 +445,7 @@ function connectServer() {
 		clearTimeout(serverRetry);
 		serverRetry = null;
 	}
-	if (!myPeerId || !serverConfig.key || !serverConfig.url) return;
+	if (!myPeerId || !serverAuthed() || !serverConfig.url) return;
 	if (serverSocket && (serverSocket.readyState === WebSocket.OPEN || serverSocket.readyState === WebSocket.CONNECTING)) return;
 	let target;
 	try {
@@ -432,7 +455,8 @@ function connectServer() {
 		return;
 	}
 	target.protocol = target.protocol === 'http:' ? 'ws:' : 'wss:';
-	target.searchParams.set('key', serverConfig.key);
+	if (serverConfig.token) target.searchParams.set('token', serverConfig.token);
+	else target.searchParams.set('key', serverConfig.key);
 	const socket = new WebSocket(target.toString(), {handshakeTimeout: 10000});
 	serverSocket = socket;
 	socket.on('open', () => {
@@ -489,8 +513,66 @@ const serverAgents = {
 function serverRequest(pathname, options = {}) {
 	const target = new URL(pathname, serverConfig.url);
 	const client = target.protocol === 'http:' ? http : https;
-	return client.request(target, {agent: serverAgents[target.protocol], ...options, headers: {...options.headers, 'x-pelacord-key': serverConfig.key}});
+	const auth = serverConfig.token ? {Authorization: `Bearer ${serverConfig.token}`} : {'x-pelacord-key': serverConfig.key};
+	return client.request(target, {agent: serverAgents[target.protocol], ...options, headers: {...options.headers, ...auth}});
 }
+
+// ---------- Cuentas ----------
+
+function accountCall(pathname, body) {
+	return new Promise((resolve) => {
+		const data = JSON.stringify(body ?? {});
+		const request = serverRequest(pathname, {method: 'POST', timeout: 15000, headers: {'content-type': 'application/json', 'content-length': Buffer.byteLength(data)}});
+		request.on('response', (response) => {
+			let text = '';
+			response.setEncoding('utf8');
+			response.on('data', (chunk) => { text += chunk; });
+			response.on('end', () => {
+				let value = {};
+				try {
+					value = JSON.parse(text);
+				} catch {
+					// respuesta vacía
+				}
+				resolve({status: response.statusCode, value});
+			});
+		});
+		request.on('timeout', () => request.destroy(new Error('timeout')));
+		request.on('error', () => resolve({status: 0, value: {error: 'No se pudo conectar con el servidor'}}));
+		request.end(data);
+	});
+}
+
+async function startSession(pathname, body) {
+	const {status, value} = await accountCall(pathname, body);
+	if ((status !== 200 && status !== 201) || typeof value.token !== 'string') {
+		return {ok: false, error: value.error || `El servidor respondió ${status}`};
+	}
+	const {token, ...account} = value;
+	serverConfig = {...serverConfig, token, account};
+	saveServerConfig();
+	iceCache = null;
+	reconnectServer();
+	return {ok: true, account};
+}
+
+ipcMain.handle('pelacord:account', () => ({account: serverConfig.account, hasKey: Boolean(serverConfig.key)}));
+
+ipcMain.handle('pelacord:account-register', (_event, value) => startSession('/account/register', {
+	// Si esta PC ya tenía la clave del grupo, sirve como código de invitación.
+	invite: String(value?.invite || '').trim() || serverConfig.key,
+	email: value?.email, username: value?.username, password: value?.password, id: value?.id, color: value?.color,
+}));
+
+ipcMain.handle('pelacord:account-login', (_event, value) => startSession('/account/login', {login: value?.login, password: value?.password}));
+
+ipcMain.handle('pelacord:account-logout', async () => {
+	if (serverConfig.token) await accountCall('/account/logout', {});
+	serverConfig = {...serverConfig, token: '', account: null};
+	saveServerConfig();
+	reconnectServer();
+	return {ok: true};
+});
 
 /** El servidor pide un archivo mío para otro: se lee del servidor local y se le sube en streaming. */
 async function sendFileToServer(message) {
@@ -517,7 +599,7 @@ async function sendFileToServer(message) {
 /** Un archivo de otro (pedido a p-<id>.localhost): se trae por el servidor central. */
 function proxyPeerFile(peerId, req, res) {
 	const pathname = new URL(req.url, 'http://localhost').pathname;
-	if (!serverConfig.key || !/^\/file\/[^/]+$/.test(pathname)) {
+	if (!serverAuthed() || !/^\/file\/[^/]+$/.test(pathname)) {
 		res.writeHead(404).end();
 		return;
 	}
@@ -546,7 +628,7 @@ let iceCache = null;
 async function iceServers() {
 	const fallback = [{urls: 'stun:stun.l.google.com:19302'}];
 	if (iceCache && iceCache.until > Date.now()) return iceCache.servers;
-	if (!serverConfig.key) return fallback;
+	if (!serverAuthed()) return fallback;
 	try {
 		const body = await new Promise((resolve, reject) => {
 			const request = serverRequest('/turn', {method: 'GET', timeout: 5000});
@@ -757,11 +839,14 @@ function createTray() {
 
 ipcMain.on('pelacord:hello', (_event, identity) => {
 	if (identity && typeof identity.id === 'string') {
+		const changed = myPeerId !== null && myPeerId !== identity.id;
 		myPeerId = identity.id;
 		myName = identity.name || '';
 		for (const socket of sockets.keys()) sendHello(socket);
 		announce();
-		connectServer();
+		// Cambió de id (entró con una cuenta): el servidor ya lo conocía con el viejo.
+		if (changed) reconnectServer();
+		else connectServer();
 	}
 });
 
@@ -825,7 +910,7 @@ ipcMain.handle('pelacord:network-info', () => ({
 	addresses: localInterfaces().map((entry) => `${entry.address}:${listenPort}`),
 	manual: manualPeers.map(({host, port}) => `${host}:${port}`).join('\n'),
 	connected: peerPresences.size,
-	server: {url: serverConfig.url, hasKey: Boolean(serverConfig.key), connected: serverConnected(), error: serverConnected() ? '' : serverError},
+	server: {url: serverConfig.url, hasKey: serverAuthed(), connected: serverConnected(), error: serverConnected() ? '' : serverError},
 }));
 
 ipcMain.handle('pelacord:set-server', (_event, value) => {
@@ -836,7 +921,7 @@ ipcMain.handle('pelacord:set-server', (_event, value) => {
 	} catch {
 		return {ok: false, error: 'La dirección tiene que empezar con https://'};
 	}
-	serverConfig = {url, key};
+	serverConfig = {...serverConfig, url, key};
 	iceCache = null;
 	try {
 		fs.writeFileSync(serverConfigPath(), JSON.stringify(serverConfig));
@@ -1239,7 +1324,7 @@ const songUploads = new Set();
 
 /** ¿El servidor ya tiene el tema? Si tarda más de 1,5 s se sigue por yt-dlp. */
 function serverHasSong(id) {
-	if (!id || !serverConfig.key) return Promise.resolve(false);
+	if (!id || !serverAuthed()) return Promise.resolve(false);
 	if (serverSongs.has(id)) return Promise.resolve(true);
 	return new Promise((resolve) => {
 		const request = serverRequest(`/music/${id}`, {method: 'HEAD', timeout: 1500});
@@ -1257,7 +1342,7 @@ function serverHasSong(id) {
 
 /** Baja el tema entero de YouTube (rápido, por rango) y lo sube al servidor. En segundo plano. */
 async function uploadSong(id, source) {
-	if (!id || !source?.url || !serverConfig.key || songUploads.has(id) || serverSongs.has(id)) return;
+	if (!id || !source?.url || !serverAuthed() || songUploads.has(id) || serverSongs.has(id)) return;
 	songUploads.add(id);
 	try {
 		if (await serverHasSong(id)) return;

@@ -362,6 +362,15 @@ function loadState(): AppState {
 		if (!raw) return seedState();
 		const parsed = JSON.parse(raw) as AppState;
 		if (!parsed || !parsed.channels || !parsed.settings) return seedState();
+		// La identidad manda (viene de la cuenta): si entraste con una cuenta en este equipo, el perfil
+		// guardado tenía el id viejo y la app se presentaba con ese (el servidor la rechazaba).
+		const identity = getIdentity();
+		if (parsed.me && parsed.me.id !== identity.id) {
+			const oldId = parsed.me.id;
+			parsed.me = {...parsed.me, id: identity.id, name: identity.name, avatarColor: identity.color};
+			if (Array.isArray(parsed.members)) parsed.members = parsed.members.filter((member) => member.id !== oldId && member.id !== identity.id);
+			parsed.members = [parsed.me, ...(parsed.members ?? [])];
+		}
 		if (!Array.isArray(parsed.members) || parsed.members.length === 0) parsed.members = [parsed.me];
 		// Una app recién abierta no está en ninguna llamada.
 		parsed.voice = {channelId: null, muted: false, deafened: false, mutedBeforeDeafen: false, video: false, sharing: false, stageOpen: false, joinedAt: null};

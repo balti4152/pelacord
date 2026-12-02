@@ -13,7 +13,7 @@ import {RemoteAudio} from '@/components/RemoteMedia';
 import {ScreenSharePicker} from '@/components/ScreenSharePicker';
 import {SettingsModal} from '@/components/SettingsModal';
 import {getDesktopTransport, isDesktop, voiceSessionId} from '@/lib/desktop';
-import {hasChosenName} from '@/lib/identity';
+import {adoptAccount, getIdentity, hasChosenName} from '@/lib/identity';
 import {attachFiles} from '@/lib/attach';
 import {voiceMesh} from '@/lib/media';
 import {initUpdater} from '@/lib/updater';
@@ -24,6 +24,7 @@ import {playSound} from '@/lib/sounds';
 import {useStore} from '@/state/store';
 
 export function App(): JSX.Element {
+	const accountGate = useAccountGate();
 	const {state, dispatch} = useStore();
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [musicOpen, setMusicOpen] = useState(false);
@@ -233,7 +234,8 @@ export function App(): JSX.Element {
 		// Se registran una sola vez: el estado se lee del ref, no del render.
 	}, []);
 
-	if (!hasChosenName()) return <Onboarding />;
+	if (accountGate === 'loading') return <div className="onboarding" />;
+	if (accountGate === 'account' || !hasChosenName()) return <Onboarding />;
 
 	return (
 		<>
@@ -313,4 +315,33 @@ export function App(): JSX.Element {
 			) : null}
 		</>
 	);
+}
+
+/**
+ * En la app de escritorio se entra con una cuenta del servidor. Si hay sesión pero este equipo
+ * tenía otra identidad guardada, se toma la de la cuenta (y se recarga).
+ */
+function useAccountGate(): 'loading' | 'account' | 'ok' {
+	const [gate, setGate] = useState<'loading' | 'account' | 'ok'>(() => (getDesktopTransport()?.getAccount ? 'loading' : 'ok'));
+	useEffect(() => {
+		const transport = getDesktopTransport();
+		if (!transport?.getAccount) return;
+		let active = true;
+		void transport.getAccount().then(({account}) => {
+			if (!active) return;
+			if (!account) {
+				setGate('account');
+				return;
+			}
+			const identity = getIdentity();
+			if (identity.id !== account.id || !hasChosenName()) {
+				adoptAccount(account);
+				window.location.reload();
+				return;
+			}
+			setGate('ok');
+		}).catch(() => { if (active) setGate('ok'); });
+		return () => { active = false; };
+	}, []);
+	return gate;
 }

@@ -57,6 +57,11 @@ contextBridge.exposeInMainWorld('pelacordTransport', {
 	getNetworkInfo: () => ipcRenderer.invoke('pelacord:network-info'),
 	setNetworkPeers: (value) => ipcRenderer.invoke('pelacord:set-network-peers', value),
 	setServer: (value) => ipcRenderer.invoke('pelacord:set-server', value),
+	/** Cuentas: la sesión actual, crear cuenta, entrar y salir. */
+	getAccount: () => ipcRenderer.invoke('pelacord:account'),
+	registerAccount: (value) => ipcRenderer.invoke('pelacord:account-register', value),
+	loginAccount: (value) => ipcRenderer.invoke('pelacord:account-login', value),
+	logoutAccount: () => ipcRenderer.invoke('pelacord:account-logout'),
 	getIceServers: () => ipcRenderer.invoke('pelacord:ice-servers'),
 	getPeers: () => ipcRenderer.invoke('pelacord:peers'),
 	getDesktopSources: () => ipcRenderer.invoke('pelacord:desktop-sources'),

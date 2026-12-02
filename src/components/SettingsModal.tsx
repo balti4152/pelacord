@@ -3,7 +3,8 @@ import {AvatarEditor} from '@/components/AvatarEditor';
 import {CosmeticsTab} from '@/components/CosmeticsTab';
 import {Avatar, ColorAvatar, Icon} from '@/components/primitives';
 import {useLocalStream, useMediaDevices, useOutputVolume} from '@/components/RemoteMedia';
-import {getDesktopTransport, type NetworkInfo} from '@/lib/desktop';
+import {type Account, getDesktopTransport, type NetworkInfo} from '@/lib/desktop';
+import {forgetAccount} from '@/lib/identity';
 import {fileToDataUrl} from '@/lib/image';
 import {playSound, setOutputVolume} from '@/lib/sounds';
 import {checkUpdates, installUpdate, useUpdater} from '@/lib/updater';
@@ -787,6 +788,17 @@ function NetworkTab(): JSX.Element {
 	const [serverUrl, setServerUrl] = useState<string | null>(null);
 	const [serverKey, setServerKey] = useState('');
 	const [serverFeedback, setServerFeedback] = useState<{text: string; error?: boolean} | null>(null);
+	const [account, setAccount] = useState<Account | null>(null);
+
+	useEffect(() => {
+		void transport?.getAccount?.().then((value) => setAccount(value.account)).catch(() => {});
+	}, [transport]);
+
+	async function logout(): Promise<void> {
+		await transport?.logoutAccount?.().catch(() => {});
+		forgetAccount();
+		window.location.reload();
+	}
 
 	async function saveServer(): Promise<void> {
 		if (!transport) return;
@@ -830,7 +842,13 @@ function NetworkTab(): JSX.Element {
 					<dl className="network-overview">
 						<div><dt>Estado</dt><dd aria-live="polite">{!info?.server ? '—' : info.server.connected ? 'Conectado' : !info.server.hasKey ? 'Falta la clave del grupo' : (info.server.error || 'Conectando…')}</dd></div>
 						<div><dt>Personas conectadas</dt><dd aria-live="polite">{info?.connected ?? '—'}</dd></div>
+						{account && <div><dt>Cuenta</dt><dd>{account.username} <span className="settings-hint">({account.email})</span></dd></div>}
 					</dl>
+					{account && (
+						<div className="network-form-footer">
+							<button type="button" className="button secondary" onClick={() => void logout()}>Cerrar sesión</button>
+						</div>
+					)}
 					<form className="network-form" onSubmit={(event) => { event.preventDefault(); void saveServer(); }}>
 						<label htmlFor="server-key">Clave del grupo</label>
 						<p className="settings-hint" id="server-key-hint">Pedísela a quien armó el servidor. Se pega una sola vez y queda guardada en esta PC.</p>

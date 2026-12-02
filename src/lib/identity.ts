@@ -63,3 +63,16 @@ export function confirmName(identity: Identity, name: string): Identity {
 	if (typeof localStorage !== 'undefined') localStorage.setItem(NAMED_KEY, '1');
 	return next;
 }
+
+/** Entró con una cuenta: su id, usuario y color pasan a ser la identidad de este equipo. */
+export function adoptAccount(account: {id: string; username: string; color: string}): Identity {
+	const next = {id: account.id, name: account.username, color: account.color || getIdentity().color};
+	saveIdentity(next);
+	if (typeof localStorage !== 'undefined') localStorage.setItem(NAMED_KEY, '1');
+	return next;
+}
+
+/** Cerró sesión: la próxima vez se pide entrar de nuevo. */
+export function forgetAccount(): void {
+	if (typeof localStorage !== 'undefined') localStorage.removeItem(NAMED_KEY);
+}

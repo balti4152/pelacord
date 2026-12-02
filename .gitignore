@@ -17,3 +17,4 @@ art/previews/*
 !art/previews/room_shop.png
 !art/previews/shop_showcase.png
 resources/yt-dlp/
+electron/server-key.json

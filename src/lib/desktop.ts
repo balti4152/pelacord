@@ -6,6 +6,15 @@ export function voiceSessionId(joinedAt: number | null): string | undefined {
 	return joinedAt === null ? undefined : `${presenceSession}:${joinedAt}`;
 }
 
+export interface Account {
+	id: string;
+	email: string;
+	username: string;
+	color: string;
+}
+
+export type AccountResult = {ok: true; account: Account} | {ok: false; error: string};
+
 export interface NetworkInfo {
 	addresses: string[];
 	manual: string;
@@ -95,6 +104,10 @@ interface DesktopTransport {
 	setNetworkPeers(value: string): Promise<{ok: boolean; error?: string}>;
 	/** Servidor central: dirección y clave del grupo (la clave vacía deja la que estaba). */
 	setServer(value: {url: string; key?: string}): Promise<{ok: boolean; error?: string}>;
+	getAccount?(): Promise<{account: Account | null; hasKey: boolean}>;
+	registerAccount?(value: {invite?: string; email: string; username: string; password: string; id?: string; color?: string}): Promise<AccountResult>;
+	loginAccount?(value: {login: string; password: string}): Promise<AccountResult>;
+	logoutAccount?(): Promise<{ok: boolean}>;
 	/** STUN/TURN para la voz y el video (credenciales temporales del servidor). */
 	getIceServers?(): Promise<RTCIceServer[]>;
 	getDesktopSources(): Promise<DesktopSource[]>;
