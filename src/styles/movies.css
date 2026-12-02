@@ -10,8 +10,10 @@
 	--pf-pad: clamp(1.25rem, 3.5vw, 3rem);
 	position: relative;
 	display: block;
-	overflow-y: auto;
-	overflow-x: hidden;
+	/* !important: la tarjeta del medio (redesign.css, que carga después) pone overflow: hidden y
+	   Pelaflix dejaba de scrollear con la rueda. */
+	overflow-y: auto !important;
+	overflow-x: hidden !important;
 	background-color: var(--pf-bg) !important;
 	color: #ffffff;
 	scrollbar-width: thin;

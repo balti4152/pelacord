@@ -32,6 +32,40 @@ function plainSdp(description: RTCSessionDescription | null): RTCSessionDescript
 	return description ? {type: description.type, sdp: description.sdp} : undefined;
 }
 
+/**
+ * Le dice a WebRTC con cuánto ancho de banda ARRANCAR a mandar video y cuál es el piso.
+ *
+ * Sin esto arranca en ~300 kbps y sube de a poco: con la pantalla quieta alcanza, pero apenas hay
+ * movimiento (un juego) el H.264 queda en QP 50 (cuadraditos, "como 360p") por muchos segundos, y
+ * subir el bitrate en el selector no cambiaba nada porque eso es sólo el techo. Medido en una
+ * conexión local: antes 3,6 Mbps con QP 50; con esto 30+ Mbps con QP 18 desde el primer segundo.
+ * Se aplica a la descripción del OTRO (la que define cómo mando yo); el techo real lo sigue poniendo
+ * el maxBitrate del encoding (lo elegido al compartir).
+ */
+const VIDEO_START_KBPS = 8000;
+const VIDEO_MIN_KBPS = 2500;
+const VIDEO_MAX_KBPS = 50000;
+export function boostVideoSdp(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+	if (!description.sdp) return description;
+	const lines = description.sdp.split('\r\n');
+	const payloads = new Set<string>();
+	let video = false;
+	for (const line of lines) {
+		if (line.startsWith('m=')) video = line.startsWith('m=video');
+		const match = video ? /^a=rtpmap:(\d+) (H264|VP8|VP9|AV1)\//i.exec(line) : null;
+		if (match) payloads.add(match[1]);
+	}
+	const extra = `x-google-start-bitrate=${VIDEO_START_KBPS};x-google-min-bitrate=${VIDEO_MIN_KBPS};x-google-max-bitrate=${VIDEO_MAX_KBPS}`;
+	const sdp = lines
+		.map((line) => {
+			const fmtp = /^a=fmtp:(\d+) /.exec(line);
+			if (!fmtp || !payloads.has(fmtp[1]) || line.includes('x-google-start-bitrate')) return line;
+			return `${line};${extra}`;
+		})
+		.join('\r\n');
+	return {type: description.type, sdp};
+}
+
 const FALLBACK_ICE: RTCIceServer[] = [{urls: 'stun:stun.l.google.com:19302'}];
 
 async function loadIceServers(): Promise<RTCIceServer[]> {
@@ -463,7 +497,12 @@ export class VoiceMesh {
 						height: {ideal: height, max: height},
 						frameRate: {ideal: frameRate, max: frameRate},
 					},
-					audio: audio ? ({restrictOwnAudio: true} as MediaTrackConstraints) : false,
+					// restrictOwnAudio: Windows captura todo MENOS PelaCord (deviceId 'loopbackWithoutChrome'),
+					// así las voces de la llamada no vuelven por la transmisión. Sin el procesado de micrófono
+					// (que venía prendido por defecto y ensuciaba el audio del juego).
+					audio: audio
+						? ({restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false} as MediaTrackConstraints)
+						: false,
 				})
 				.catch(() => null);
 			if (generation !== this.screenGeneration) {
@@ -962,7 +1001,7 @@ export class VoiceMesh {
 			const collision = this.makingOffer.has(from) || pc.signalingState !== 'stable';
 			if (!polite && collision) return; // el "impolítico" ignora la oferta y gana la suya
 			try {
-				await pc.setRemoteDescription(payload.sdp);
+				await pc.setRemoteDescription(boostVideoSdp(payload.sdp));
 			} catch (error) {
 				// Se muestra QUÉ canales trae el otro y cuáles tengo yo: si se desalinean, WebRTC
 				// rechaza la oferta ("The order of m-lines...") y la conexión queda muda. Antes este
@@ -1003,7 +1042,7 @@ export class VoiceMesh {
 			// antes esto tiraba "Called in wrong state: stable" y ensuciaba la negociación.
 			if (pc.signalingState !== 'have-local-offer') return;
 			try {
-				await pc.setRemoteDescription(payload.sdp);
+				await pc.setRemoteDescription(boostVideoSdp(payload.sdp));
 			} catch (error) {
 				console.warn(`[pelacord-media] ${from}: no pude aplicar la respuesta`, String(error));
 				return;

@@ -1,5 +1,5 @@
 import {type CSSProperties, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {RefreshCw, Square} from 'lucide-react';
+import {RefreshCw, Square, Volume2, VolumeX} from 'lucide-react';
 import {ColorAvatar, Icon, IconButton} from '@/components/primitives';
 import {
 	useLocalScreen,
@@ -126,41 +126,52 @@ function CallTimer({joinedAt}: {joinedAt: number | null}): JSX.Element {
 	return <span className="call-stage-timer">{elapsed}</span>;
 }
 
-function VolumeRow({
-	label,
-	value,
-	onChange,
-}: {
-	label: string;
-	value: number;
-	onChange: (value: number) => void;
-}): JSX.Element {
+/** Un control de volumen compacto para la barra de abajo de la llamada. */
+function VolumeSlider({label, value, onChange}: {label: string; value: number; onChange: (value: number) => void}): JSX.Element {
+	const [before, setBefore] = useState(1);
+	const silent = value <= 0.001;
 	return (
-		<label className="call-sound-row">
-			<span className="call-sound-label">{label}</span>
+		<div className="call-volume-item" title={`${label}: ${Math.round(value * 100)}%`}>
+			<button
+				type="button"
+				className="call-volume-icon"
+				aria-label={silent ? `Activar ${label}` : `Silenciar ${label}`}
+				onClick={() => {
+					if (silent) onChange(before > 0.001 ? before : 1);
+					else {
+						setBefore(value);
+						onChange(0);
+					}
+				}}>
+				{silent ? <VolumeX size={17} /> : <Volume2 size={17} />}
+			</button>
+			<span className="call-volume-label">{label}</span>
 			<input
 				type="range"
 				min={0}
 				max={1}
 				step={0.01}
 				value={value}
+				aria-label={label}
+				style={{'--fill': `${Math.round(value * 100)}%`} as CSSProperties}
 				onChange={(event) => onChange(Number(event.target.value))}
 			/>
-			<span className="call-sound-value">{Math.round(value * 100)}%</span>
-		</label>
+		</div>
 	);
 }
 
-/** Controles de sonido: volumen general de salida + el de quien está compartiendo. */
-function VolumeMenu({presenter}: {presenter: {id: string; name: string} | null}): JSX.Element {
+/**
+ * El sonido va en la barra de abajo, junto a los botones (antes era un panel flotante arriba con una
+ * capa invisible para cerrarlo, que mientras alguien transmitía dejaba los botones sin responder).
+ */
+function CallVolume({presenter}: {presenter: {id: string; name: string} | null}): JSX.Element {
 	const output = useOutputVolume();
 	const presenterVolume = usePeerVolume(presenter?.id ?? '');
 	return (
-		<div className="call-sound" onClick={(event) => event.stopPropagation()}>
-			<span className="call-sound-title">Sonido</span>
-			<VolumeRow label="Salida general" value={output} onChange={setOutputVolume} />
+		<div className="call-volume">
+			<VolumeSlider label="General" value={output} onChange={setOutputVolume} />
 			{presenter ? (
-				<VolumeRow
+				<VolumeSlider
 					label={presenter.name}
 					value={presenterVolume}
 					onChange={(value) => voiceMesh.setPeerVolume(presenter.id, value)}
@@ -169,8 +180,6 @@ function VolumeMenu({presenter}: {presenter: {id: string; name: string} | null})
 		</div>
 	);
 }
-
-
 
 const TILE_GAP = 12;
 const TILE_ASPECT = 16 / 9;
@@ -220,7 +229,6 @@ export function CallStage(): JSX.Element | null {
 	const [menu, setMenu] = useState<{id: string; x: number; y: number} | null>(null);
 	const [profile, setProfile] = useState<UserLike | null>(null);
 	const [hideStrip, setHideStrip] = useState(false);
-	const [showVolume, setShowVolume] = useState(false);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
 
@@ -238,17 +246,16 @@ export function CallStage(): JSX.Element | null {
 		if (started) setExpandedId((current) => current ?? started);
 	}, [sharingKey]);
 
-	// Escape cierra el menú, el panel de sonido o vuelve a la grilla.
+	// Escape cierra el menú o vuelve a la grilla.
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== 'Escape' || document.fullscreenElement) return;
 			if (menu) setMenu(null);
-			else if (showVolume) setShowVolume(false);
 			else if (expandedId) setExpandedId(null);
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
-	}, [menu, showVolume, expandedId]);
+	}, [menu, expandedId]);
 
 	if (!voice.channelId) return null;
 
@@ -327,15 +334,6 @@ export function CallStage(): JSX.Element | null {
 							onClick={() => setHideStrip((value) => !value)}
 						/>
 					) : null}
-					<div className="call-sound-wrap">
-						<IconButton icon="speaker" label="Controles de sonido" active={showVolume} onClick={() => setShowVolume((value) => !value)} />
-						{showVolume ? (
-							<>
-								<div className="call-sound-backdrop" onClick={() => setShowVolume(false)} />
-								<VolumeMenu presenter={presenter} />
-							</>
-						) : null}
-					</div>
 					<IconButton icon="chat" label="Volver al chat" onClick={() => dispatch({type: 'minimizeVoice'})} />
 					<IconButton icon="maximize" label="Pantalla completa" onClick={toggleFullscreen} />
 				</div>
@@ -401,6 +399,8 @@ export function CallStage(): JSX.Element | null {
 			</div>
 
 			<footer className="call-stage-controls">
+				<CallVolume presenter={presenter} />
+				<div className="call-controls-main">
 				<button
 					type="button"
 					className={`call-control${voice.muted ? ' is-active' : ''}`}
@@ -452,6 +452,8 @@ export function CallStage(): JSX.Element | null {
 					onClick={() => dispatch({type: 'leaveVoice'})}>
 					<Icon name="phoneOff" size={22} />
 				</button>
+				</div>
+				<div className="call-controls-spacer" aria-hidden="true" />
 			</footer>
 
 			{menu && menuParticipant ? (

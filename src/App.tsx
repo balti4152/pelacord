@@ -250,12 +250,11 @@ export function App(): JSX.Element {
 			paused={worldOpen}
 		/>
 	);
-	if (accountGate === 'loading') return <>{background}<WindowControls /><div className="onboarding" /></>;
-	if (accountGate === 'account' || !hasChosenName()) return <>{background}<WindowControls /><Onboarding /></>;
+	if (accountGate === 'loading') return <>{background}<div className="onboarding" /><WindowControls /></>;
+	if (accountGate === 'account' || !hasChosenName()) return <>{background}<Onboarding /><WindowControls /></>;
 
 	return (
 		<>
-			<WindowControls />
 			<AppBackground
 				background={state.settings.background ?? DEFAULT_BACKGROUND}
 				animated={state.settings.animatedBackground !== false}
@@ -338,6 +337,9 @@ export function App(): JSX.Element {
 					<span>Soltá los archivos para adjuntarlos</span>
 				</div>
 			) : null}
+			{/* Al final del DOM: si no, las zonas de arrastre de las cabeceras (que van después) le
+			    ganaban y la mitad de abajo de minimizar/maximizar/cerrar no respondía. */}
+			<WindowControls />
 		</>
 	);
 }
