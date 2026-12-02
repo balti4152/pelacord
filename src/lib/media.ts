@@ -32,9 +32,20 @@ function plainSdp(description: RTCSessionDescription | null): RTCSessionDescript
 	return description ? {type: description.type, sdp: description.sdp} : undefined;
 }
 
+const FALLBACK_ICE: RTCIceServer[] = [{urls: 'stun:stun.l.google.com:19302'}];
+
+async function loadIceServers(): Promise<RTCIceServer[]> {
+	try {
+		const servers = await getDesktopTransport()?.getIceServers?.();
+		return Array.isArray(servers) && servers.length > 0 ? servers : FALLBACK_ICE;
+	} catch {
+		return FALLBACK_ICE;
+	}
+}
+
 /**
  * Malla de voz/video peer-to-peer con "perfect negotiation": cualquier lado puede renegociar
- * (agregar/quitar la pantalla) y los choques se resuelven solos. Sin STUN ni TURN propios.
+ * (agregar/quitar la pantalla) y los choques se resuelven solos. STUN/TURN del servidor central.
  */
 export class VoiceMesh {
 	private pcs = new Map<string, RTCPeerConnection>();
@@ -490,9 +501,14 @@ export class VoiceMesh {
 	}
 
 	private async pcFor(peerId: string): Promise<RTCPeerConnection> {
+		if (this.pcs.has(peerId)) return this.pcs.get(peerId)!;
+		// TURN del servidor central: sin ZeroTier, es lo que deja conectar la voz entre dos casas
+		// cuyos routers no se dejan atravesar. Se revisa de nuevo después del await (otra llamada
+		// pudo haber creado la conexión mientras tanto).
+		const iceServers = await loadIceServers();
 		const existing = this.pcs.get(peerId);
 		if (existing) return existing;
-		const pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
+		const pc = new RTCPeerConnection({iceServers});
 		this.pcs.set(peerId, pc);
 		this.remotes.set(peerId, {peerId, audio: null, video: null});
 		this.states.set(peerId, 'new');

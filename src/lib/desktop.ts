@@ -6,7 +6,14 @@ export function voiceSessionId(joinedAt: number | null): string | undefined {
 	return joinedAt === null ? undefined : `${presenceSession}:${joinedAt}`;
 }
 
-/** Presence payload a peer publishes over the ZeroTier mesh. */
+export interface NetworkInfo {
+	addresses: string[];
+	manual: string;
+	connected: number;
+	server?: {url: string; hasKey: boolean; connected: boolean; error: string};
+}
+
+/** Presence payload a peer publishes over the mesh (servidor central o red local). */
 export interface PeerPresence {
 	id: string;
 	name: string;
@@ -84,8 +91,12 @@ interface DesktopTransport {
 	onSignal(callback: (message: PeerMessage<unknown>) => void): () => void;
 	onPeerLeft(callback: (message: {id: string}) => void): () => void;
 	getPeers(): Promise<string[]>;
-	getNetworkInfo(): Promise<{addresses: string[]; manual: string; connected: number}>;
+	getNetworkInfo(): Promise<NetworkInfo>;
 	setNetworkPeers(value: string): Promise<{ok: boolean; error?: string}>;
+	/** Servidor central: dirección y clave del grupo (la clave vacía deja la que estaba). */
+	setServer(value: {url: string; key?: string}): Promise<{ok: boolean; error?: string}>;
+	/** STUN/TURN para la voz y el video (credenciales temporales del servidor). */
+	getIceServers?(): Promise<RTCIceServer[]>;
 	getDesktopSources(): Promise<DesktopSource[]>;
 	selectSource(id: string): Promise<boolean>;
 	getFileEndpoint(): Promise<{host: string; port: number}>;

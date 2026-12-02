@@ -1,11 +1,11 @@
 // Proceso principal de la app de escritorio de Pelacord.
 //
-// Sin servidor y sin configuración manual:
-//   - Descubre a los demás peers automáticamente por broadcast UDP sobre la red de ZeroTier.
-//   - Abre un servidor WebSocket de señalización en el puerto PORT.
-//   - Se conecta directo a cada peer descubierto y rutea presencia y señales WebRTC.
-//
-// Nadie edita nada: cada uno abre la app, pone su nombre y ya se ve con los demás.
+// Red:
+//   - Se conecta al servidor central de PelaCord (por internet, con la clave del grupo): ahí se
+//     encuentran todos, se reenvían los mensajes, pasan los archivos y salen las credenciales TURN
+//     para la voz. Ver tools/server/pelacord-server.cjs.
+//   - En la misma red local además se descubren por broadcast UDP y se conectan directo.
+//   - Abre un servidor WebSocket de señalización (y de archivos) en el puerto PORT.
 
 const {app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, net, protocol, safeStorage, session, shell, Notification, nativeImage, Tray, webContents} = require('electron');
 const path = require('node:path');
@@ -84,7 +84,13 @@ function peerAddress(socket) {
 
 function presentPeer(id, payload) {
 	const address = peerAddress(peers.get(id));
-	sendToRenderer('pelacord:presence', {from: id, payload: address ? {...payload, fileHost: address} : payload});
+	// Vecino directo (misma red local): sus archivos se bajan directo. Si no, pasan por el
+	// servidor: `p-<id>.localhost` es este mismo equipo (Chromium resuelve *.localhost a 127.0.0.1)
+	// y handleFileRequest se lo pide al servidor central.
+	const files = address && address !== serverAddress()
+		? {fileHost: address}
+		: {fileHost: `p-${id}.localhost`, filePort: listenPort};
+	sendToRenderer('pelacord:presence', {from: id, payload: {...payload, ...files}});
 }
 
 function selectPeerSocket(id) {
@@ -378,6 +384,187 @@ function startServer() {
 	});
 }
 
+// ---------- Servidor central ----------
+
+const DEFAULT_SERVER_URL = 'https://137-131-148-28.sslip.io';
+let serverConfig = {url: DEFAULT_SERVER_URL, key: ''};
+let serverSocket = null;
+let serverRetry = null;
+let serverDelay = 2000;
+let serverError = '';
+
+function serverConfigPath() {
+	return path.join(app.getPath('userData'), 'server.json');
+}
+
+function loadServerConfig() {
+	try {
+		const saved = JSON.parse(fs.readFileSync(serverConfigPath(), 'utf8'));
+		serverConfig = {
+			url: typeof saved.url === 'string' && saved.url ? saved.url : DEFAULT_SERVER_URL,
+			key: typeof saved.key === 'string' ? saved.key : '',
+		};
+	} catch {
+		// sin configuración guardada
+	}
+}
+
+function serverAddress() {
+	return serverSocket ? sockets.get(serverSocket)?.address : undefined;
+}
+
+function serverConnected() {
+	return Boolean(serverSocket && serverSocket.readyState === WebSocket.OPEN && socketIds.has(serverSocket));
+}
+
+function connectServer() {
+	if (serverRetry) {
+		clearTimeout(serverRetry);
+		serverRetry = null;
+	}
+	if (!myPeerId || !serverConfig.key || !serverConfig.url) return;
+	if (serverSocket && (serverSocket.readyState === WebSocket.OPEN || serverSocket.readyState === WebSocket.CONNECTING)) return;
+	let target;
+	try {
+		target = new URL('/mesh', serverConfig.url);
+	} catch {
+		serverError = 'Dirección de servidor inválida';
+		return;
+	}
+	target.protocol = target.protocol === 'http:' ? 'ws:' : 'wss:';
+	target.searchParams.set('key', serverConfig.key);
+	const socket = new WebSocket(target.toString(), {handshakeTimeout: 10000});
+	serverSocket = socket;
+	socket.on('open', () => {
+		serverDelay = 2000;
+		serverError = '';
+		console.log('[pelacord] conectado al servidor', serverConfig.url);
+		attachSocket(socket, socket._socket, true);
+	});
+	socket.on('unexpected-response', (_request, response) => {
+		serverError = response.statusCode === 401 ? 'Clave incorrecta' : `El servidor respondió ${response.statusCode}`;
+		socket.terminate();
+	});
+	socket.on('message', (raw) => {
+		let message = null;
+		try {
+			message = JSON.parse(raw.toString());
+		} catch {
+			return;
+		}
+		if (message?.type === 'file-req') {
+			void sendFileToServer(message);
+			return;
+		}
+		handleMessage(socket, raw);
+	});
+	socket.on('close', () => {
+		dropSocket(socket);
+		if (serverSocket !== socket) return;
+		serverSocket = null;
+		if (!serverError) serverError = 'Sin conexión con el servidor';
+		serverRetry = setTimeout(connectServer, serverDelay);
+		serverDelay = Math.min(serverDelay * 2, 30000);
+	});
+	socket.on('error', (error) => {
+		if (!serverError) serverError = error.code === 'ENOTFOUND' ? 'No se encuentra el servidor' : 'No se pudo conectar al servidor';
+	});
+}
+
+function reconnectServer() {
+	const previous = serverSocket;
+	serverSocket = null;
+	serverDelay = 2000;
+	serverError = '';
+	previous?.terminate();
+	connectServer();
+}
+
+function serverRequest(pathname, options = {}) {
+	const target = new URL(pathname, serverConfig.url);
+	const client = target.protocol === 'http:' ? http : https;
+	return client.request(target, {...options, headers: {...options.headers, 'x-pelacord-key': serverConfig.key}});
+}
+
+/** El servidor pide un archivo mío para otro: se lee del servidor local y se le sube en streaming. */
+async function sendFileToServer(message) {
+	const {reqId, path: filePath, range, method} = message;
+	if (typeof reqId !== 'string' || !/^[0-9a-f-]{36}$/.test(reqId) || typeof filePath !== 'string' || !/^\/file\/[^/]+$/.test(filePath)) return;
+	const local = http.request({host: '127.0.0.1', port: listenPort, path: filePath, method: method === 'HEAD' ? 'HEAD' : 'GET', headers: range ? {Range: String(range)} : {}});
+	local.on('error', () => {});
+	local.on('response', (response) => {
+		const headers = {};
+		for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+			if (response.headers[name]) headers[name] = String(response.headers[name]);
+		}
+		const upload = serverRequest(`/r/${reqId}`, {
+			method: 'POST',
+			headers: {'x-file-status': String(response.statusCode), 'x-file-headers': JSON.stringify(headers), 'content-type': 'application/octet-stream'},
+		});
+		upload.on('error', () => response.destroy());
+		upload.on('response', (reply) => reply.resume());
+		response.pipe(upload);
+	});
+	local.end();
+}
+
+/** Un archivo de otro (pedido a p-<id>.localhost): se trae por el servidor central. */
+function proxyPeerFile(peerId, req, res) {
+	const pathname = new URL(req.url, 'http://localhost').pathname;
+	if (!serverConfig.key || !/^\/file\/[^/]+$/.test(pathname)) {
+		res.writeHead(404).end();
+		return;
+	}
+	const upstream = serverRequest(`/f/${encodeURIComponent(peerId)}${pathname}`, {
+		method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+		headers: req.headers.range ? {Range: req.headers.range} : {},
+	});
+	upstream.on('response', (response) => {
+		const headers = {};
+		for (const name of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+			if (response.headers[name]) headers[name] = response.headers[name];
+		}
+		res.writeHead(response.statusCode || 502, headers);
+		response.pipe(res);
+	});
+	upstream.on('error', () => {
+		if (!res.headersSent) res.writeHead(502);
+		res.end();
+	});
+	res.on('close', () => upstream.destroy());
+	upstream.end();
+}
+
+let iceCache = null;
+/** STUN/TURN para la voz y el video: credenciales temporales del servidor (vencen en un día). */
+async function iceServers() {
+	const fallback = [{urls: 'stun:stun.l.google.com:19302'}];
+	if (iceCache && iceCache.until > Date.now()) return iceCache.servers;
+	if (!serverConfig.key) return fallback;
+	try {
+		const body = await new Promise((resolve, reject) => {
+			const request = serverRequest('/turn', {method: 'GET', timeout: 5000});
+			request.on('response', (response) => {
+				let data = '';
+				response.setEncoding('utf8');
+				response.on('data', (chunk) => { data += chunk; });
+				response.on('end', () => (response.statusCode === 200 ? resolve(data) : reject(new Error(String(response.statusCode)))));
+			});
+			request.on('timeout', () => request.destroy(new Error('timeout')));
+			request.on('error', reject);
+			request.end();
+		});
+		const servers = JSON.parse(body).iceServers;
+		if (!Array.isArray(servers) || servers.length === 0) return fallback;
+		iceCache = {servers: [...servers, ...fallback], until: Date.now() + 6 * 3600 * 1000};
+		return iceCache.servers;
+	} catch {
+		return fallback;
+	}
+}
+
+ipcMain.handle('pelacord:ice-servers', () => iceServers());
+
 function connectPeer(host, port, peerId) {
 	if (!isIPv4(host) || !Number.isInteger(port) || port < 1 || port > 65535) return;
 	const endpoint = `${host}:${port}`;
@@ -568,6 +755,7 @@ ipcMain.on('pelacord:hello', (_event, identity) => {
 		myName = identity.name || '';
 		for (const socket of sockets.keys()) sendHello(socket);
 		announce();
+		connectServer();
 	}
 });
 
@@ -628,10 +816,30 @@ function peerSettingsPath() {
 }
 
 ipcMain.handle('pelacord:network-info', () => ({
-	addresses: localInterfaces().filter((entry) => entry.isZeroTier).map((entry) => `${entry.address}:${listenPort}`),
+	addresses: localInterfaces().map((entry) => `${entry.address}:${listenPort}`),
 	manual: manualPeers.map(({host, port}) => `${host}:${port}`).join('\n'),
-	connected: peers.size,
+	connected: peerPresences.size,
+	server: {url: serverConfig.url, hasKey: Boolean(serverConfig.key), connected: serverConnected(), error: serverConnected() ? '' : serverError},
 }));
+
+ipcMain.handle('pelacord:set-server', (_event, value) => {
+	const url = String(value?.url || DEFAULT_SERVER_URL).trim().replace(/\/+$/, '');
+	const key = typeof value?.key === 'string' ? value.key.trim() : serverConfig.key;
+	try {
+		if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('protocolo');
+	} catch {
+		return {ok: false, error: 'La dirección tiene que empezar con https://'};
+	}
+	serverConfig = {url, key};
+	iceCache = null;
+	try {
+		fs.writeFileSync(serverConfigPath(), JSON.stringify(serverConfig));
+	} catch (error) {
+		return {ok: false, error: error.message};
+	}
+	reconnectServer();
+	return {ok: true};
+});
 
 ipcMain.handle('pelacord:set-network-peers', (_event, value) => {
 	try {
@@ -1960,6 +2168,11 @@ async function handleFileRequest(req, res) {
 			res.writeHead(405, {Allow: 'GET, HEAD, OPTIONS'}).end();
 			return;
 		}
+		const peerHost = /^p-([\w-]{1,80})\.localhost(?::\d+)?$/i.exec(String(req.headers.host || ''));
+		if (peerHost && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
+			proxyPeerFile(peerHost[1], req, res);
+			return;
+		}
 		const pathname = new URL(req.url, 'http://localhost').pathname;
 		const audio = /^\/audio\/(.+)$/.exec(pathname);
 		if (audio && req.socket.remoteAddress === '127.0.0.1' && req.method === 'GET') {
@@ -2667,6 +2880,8 @@ ipcMain.handle('pelacord:select-source', (event, id) => {
 	return true;
 });
 
+// Sólo para probar: dos instancias en la misma PC, cada una con su perfil.
+if (process.env.PELACORD_USER_DATA && !app.isPackaged) app.setPath('userData', process.env.PELACORD_USER_DATA);
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
 	app.quit();
@@ -2709,6 +2924,7 @@ if (!gotLock) {
 		} catch (error) {
 			if (error.code !== 'ENOENT') console.warn('[pelacord] direcciones guardadas:', error.message);
 		}
+		loadServerConfig();
 		migrateLegacyAvatar();
 		registerSavedProfileAssets();
 		restoreSharedFiles();

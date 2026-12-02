@@ -5,7 +5,7 @@ A peer-to-peer chat, voice and screen-share app. The UI and design system are de
 come from Fluxer's own `GenerateColorSystem.ts` script.
 
 Goal: drop Discord/Fluxer's paid media tier and run calls + 1080p screen share directly
-between a small, fixed group over a [ZeroTier](https://www.zerotier.com/) network.
+between a small, fixed group, connected through a small self-hosted server (`tools/server`).
 
 ## Status
 
@@ -34,7 +34,7 @@ There is **no networking yet** — messages, files, profile and settings live on
 
 - Real networking. Messages/files are local only.
 - Actual WebRTC media (voice, camera, screen share). The controls are wired to state only.
-- The P2P signalling layer over ZeroTier (see below).
+- The P2P signalling layer through the central server (see below).
 
 ## Run it
 
@@ -46,11 +46,11 @@ npm run dev
 
 Open http://localhost:5175.
 
-Desktop app (the real target: peer-to-peer over ZeroTier):
+Desktop app (the real target: through the central server):
 
 ```bash
 npm run dev        # terminal 1: the UI
-npm run electron   # terminal 2: the desktop shell + ZeroTier peer mesh
+npm run electron   # terminal 2: the desktop shell + server mesh
 ```
 
 The desktop shell starts a small signalling node on port `7788` and connects to every peer in
@@ -62,30 +62,28 @@ npm run typecheck  # tsc --noEmit
 npm run dist       # instalador de Windows (release/Pelacord Setup x.y.z.exe)
 ```
 
-## Desktop app (peer-to-peer over ZeroTier)
+## Desktop app (servidor central)
 
-The desktop app is how presence and calls run **without any server and without configuring
-anything**. Each peer:
+Cada PelaCord se conecta por internet al servidor central del grupo (`tools/server`, hoy en
+Oracle Cloud: `https://137-131-148-28.sslip.io`). No hace falta ZeroTier ni abrir puertos.
 
-- joins the same **ZeroTier** network and gets a stable IP (e.g. `10.147.17.x`),
-- opens Pelacord, writes their name once, and is ready,
-- the app **finds the other peers by itself** (UDP broadcast over the ZeroTier network) and
-  opens a direct WebSocket to each one on port `7788`.
+- **Malla:** presencia, chat, señales de la llamada, mundo, música y Pelaflix viajan por un
+  WebSocket seguro (`wss://.../mesh`) que el servidor reenvía.
+- **Archivos y fotos de perfil:** siguen viviendo en la PC de quien los mandó. El que los quiere
+  pide `http://p-<id>.localhost:<puerto>/file/...` (Chromium resuelve `*.localhost` a la propia
+  PC); PelaCord se lo pide al servidor, y el servidor al dueño, que lo sube en streaming.
+- **Voz y video:** siguen siendo P2P (WebRTC). Si dos routers no se dejan atravesar, el audio
+  pasa por el TURN del servidor (coturn, credenciales temporales de `/turn`).
+- **Clave del grupo:** todo pide la clave. Se pega una vez en **Ajustes → Servidor**.
+- **Red local:** en la misma casa además se descubren por broadcast UDP (`7787`) y se conectan
+  directo (`7788` TCP), sin pasar por el servidor.
 
-Presence ("who is in a call") and WebRTC signalling travel peer-to-peer over that mesh.
-Nothing about calls touches Firebase.
+### Instalar o reinstalar el servidor
 
-### Descubrimiento automático
-
-PelaCord usa broadcast UDP en cada adaptador ZeroTier. Si el descubrimiento no encuentra a un
-amigo, abrí **Ajustes → Red ZeroTier** y guardá la dirección que le muestra PelaCord a esa persona.
-Ambos equipos necesitan estar autorizados en la misma red de ZeroTier.
-
-### Firewall
-
-El descubrimiento usa `7787` (UDP). La señalización y la descarga de archivos comparten `7788`
-(TCP) por defecto. Si está ocupado, PelaCord muestra el puerto activo en **Ajustes → Red ZeroTier**.
-En Windows, permití el acceso de PelaCord en la interfaz ZeroTier.
+En una máquina Ubuntu con IP pública, copiá `tools/server/pelacord-server.cjs` y
+`tools/server/setup.sh` y corré `sudo bash setup.sh <ip-publica>`. Abre en el firewall de
+Ubuntu (y hay que abrir también en el del proveedor) `80`, `443` TCP/UDP, `3478` TCP/UDP y
+`49160-49400` UDP. La clave queda en `/etc/pelacord/server.env` (`PELACORD_KEY`).
 
 Para probar la llamada, los cambios de canal y los adjuntos con dos instancias locales, ejecutá
 `npm run dev` y, en otra terminal, `node tests/desktop-integration.test.cjs`.
@@ -102,17 +100,17 @@ Para probar la llamada, los cambios de canal y los adjuntos con dos instancias l
 - **Messages:** the **local log is the source of truth** (`src/lib/messageLog.ts`): each peer keeps the
   whole history on disk and, when it sees another peer, they exchange what is missing. **Firebase
   Firestore is a replica** (first choice while it is reachable, so the history also lives in the
-  cloud), and the **ZeroTier mesh is the fallback** (so the chat keeps working when the quota is
+  cloud), and the **server mesh is the fallback** (so the chat keeps working when the quota is
   exhausted or there is no internet). Both feed the same merge, so it does not matter which path a
   message takes — "last write wins" on `updatedAt`, with tombstones for deletes. What is written
   while Firestore is down is pushed up when it comes back.
 - **Files:** the bytes are **not** uploaded to Firebase. Only file *metadata* goes to Firestore.
-  The actual content is served **directly by the sender while they are online**, over ZeroTier.
+  The actual content is served **directly by the sender while they are online**, relayed by the central server.
   So a file is downloadable only while whoever shared it is connected — no storage bill.
-- **Media (voice, camera, screen share):** never touches Firebase. It stays **P2P over ZeroTier**.
+- **Media (voice, camera, screen share):** never touches Firebase. It stays **P2P (WebRTC), with TURN on the central server as fallback**.
   Firebase is only the small message/metadata log.
 - **Who is in a call (presence):** deliberately **NOT** on Firebase. It runs **peer-to-peer over
-  ZeroTier** through the desktop transport (`electron/main.cjs` + `src/lib/desktop.ts`), so it
+  the central server** through the desktop transport (`electron/main.cjs` + `src/lib/desktop.ts`), so it
   never consumes the free quota. In the browser (no desktop shell) it is local-only.
 - **Music (the Jam):** the shared playback state travels over the **mesh**, never Firebase (realtime
   state on Firestore burned the quota and broke playback when the cloud was down). The audio comes

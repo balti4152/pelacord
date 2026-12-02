@@ -3,7 +3,7 @@ import {AvatarEditor} from '@/components/AvatarEditor';
 import {CosmeticsTab} from '@/components/CosmeticsTab';
 import {Avatar, ColorAvatar, Icon} from '@/components/primitives';
 import {useLocalStream, useMediaDevices, useOutputVolume} from '@/components/RemoteMedia';
-import {getDesktopTransport} from '@/lib/desktop';
+import {getDesktopTransport, type NetworkInfo} from '@/lib/desktop';
 import {fileToDataUrl} from '@/lib/image';
 import {playSound, setOutputVolume} from '@/lib/sounds';
 import {checkUpdates, installUpdate, useUpdater} from '@/lib/updater';
@@ -218,7 +218,7 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 						Voz
 					</button>
 					<button type="button" className={`modal-nav-item${tab === 'network' ? ' is-active' : ''}`} onClick={() => setTab('network')}>
-						Red ZeroTier
+						Servidor
 					</button>
 					<button
 						type="button"
@@ -780,10 +780,23 @@ function MicTest({
 
 function NetworkTab(): JSX.Element {
 	const transport = getDesktopTransport();
-	const [info, setInfo] = useState<{addresses: string[]; manual: string; connected: number} | null>(null);
+	const [info, setInfo] = useState<NetworkInfo | null>(null);
 	const [addresses, setAddresses] = useState<string | null>(null);
 	const [feedback, setFeedback] = useState<{text: string; error?: boolean} | null>(null);
 	const [saving, setSaving] = useState(false);
+	const [serverUrl, setServerUrl] = useState<string | null>(null);
+	const [serverKey, setServerKey] = useState('');
+	const [serverFeedback, setServerFeedback] = useState<{text: string; error?: boolean} | null>(null);
+
+	async function saveServer(): Promise<void> {
+		if (!transport) return;
+		const result = await transport.setServer({url: serverUrl ?? info?.server?.url ?? '', key: serverKey || undefined}).catch(() => ({ok: false, error: 'No se pudo guardar'}));
+		setServerFeedback({text: result.ok ? 'Guardado. Conectando…' : (result.error ?? 'No se pudo guardar'), error: !result.ok});
+		if (result.ok) {
+			setServerKey('');
+			setServerUrl(null);
+		}
+	}
 
 	useEffect(() => {
 		if (!transport) return;
@@ -811,17 +824,28 @@ function NetworkTab(): JSX.Element {
 
 	return (
 		<section className="settings-network">
-			<h2>Red ZeroTier</h2>
-			{!transport ? <p className="settings-hint">La conexión por ZeroTier se configura en la app de escritorio.</p> : (
+			<h2>Servidor</h2>
+			{!transport ? <p className="settings-hint">La conexión al servidor se configura en la app de escritorio.</p> : (
 				<>
 					<dl className="network-overview">
-						<div><dt>Tu dirección</dt><dd>{info ? info.addresses.length ? info.addresses.map((address) => <code key={address}>{address}</code>) : 'ZeroTier sin IPv4 activa' : 'Buscando adaptadores…'}</dd></div>
-						<div><dt>Equipos conectados</dt><dd aria-live="polite">{info?.connected ?? '—'}</dd></div>
+						<div><dt>Estado</dt><dd aria-live="polite">{!info?.server ? '—' : info.server.connected ? 'Conectado' : !info.server.hasKey ? 'Falta la clave del grupo' : (info.server.error || 'Conectando…')}</dd></div>
+						<div><dt>Personas conectadas</dt><dd aria-live="polite">{info?.connected ?? '—'}</dd></div>
 					</dl>
+					<form className="network-form" onSubmit={(event) => { event.preventDefault(); void saveServer(); }}>
+						<label htmlFor="server-key">Clave del grupo</label>
+						<p className="settings-hint" id="server-key-hint">Pedísela a quien armó el servidor. Se pega una sola vez y queda guardada en esta PC.</p>
+						<input id="server-key" aria-describedby="server-key-hint" className="input" type="password" autoComplete="off" spellCheck={false} placeholder={info?.server?.hasKey ? 'Guardada (escribí otra para cambiarla)' : 'Pegá la clave'} value={serverKey} onChange={(event) => { setServerKey(event.target.value); setServerFeedback(null); }} />
+						<label htmlFor="server-url">Dirección del servidor</label>
+						<input id="server-url" className="input" type="url" spellCheck={false} value={serverUrl ?? info?.server?.url ?? ''} onChange={(event) => { setServerUrl(event.target.value); setServerFeedback(null); }} />
+						<div className="network-form-footer">
+							<button type="submit" className="button primary" disabled={!serverKey && serverUrl === null}>Guardar</button>
+							{serverFeedback && <span className={serverFeedback.error ? 'is-error' : ''} role="status">{serverFeedback.text}</span>}
+						</div>
+					</form>
 					<form className="network-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-						<label htmlFor="network-peers">Direcciones manuales</label>
-						<p className="settings-hint" id="network-peers-hint">Si el descubrimiento automático falla, pegá la IP de ZeroTier de un amigo. Podés usar una por línea con el puerto que le muestra PelaCord.</p>
-						<textarea id="network-peers" aria-describedby="network-peers-hint" className="input" rows={4} placeholder="10.147.17.9:7788" spellCheck={false} value={addresses ?? info?.manual ?? ''} onChange={(event) => { setAddresses(event.target.value); setFeedback(null); }} />
+						<label htmlFor="network-peers">Red local (opcional)</label>
+						<p className="settings-hint" id="network-peers-hint">En la misma casa los equipos se encuentran solos y se conectan directo. Si no, podés pegar la IP local de otro equipo, una por línea.</p>
+						<textarea id="network-peers" aria-describedby="network-peers-hint" className="input" rows={4} placeholder="192.168.0.20:7788" spellCheck={false} value={addresses ?? info?.manual ?? ''} onChange={(event) => { setAddresses(event.target.value); setFeedback(null); }} />
 						<div className="network-form-footer">
 							<button type="submit" className="button primary" disabled={addresses === null || saving}>{saving ? 'Guardando…' : 'Guardar direcciones'}</button>
 							{feedback && <span className={feedback.error ? 'is-error' : ''} role="status">{feedback.text}</span>}

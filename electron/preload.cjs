@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld('pelacordTransport', {
 	},
 	getNetworkInfo: () => ipcRenderer.invoke('pelacord:network-info'),
 	setNetworkPeers: (value) => ipcRenderer.invoke('pelacord:set-network-peers', value),
+	setServer: (value) => ipcRenderer.invoke('pelacord:set-server', value),
+	getIceServers: () => ipcRenderer.invoke('pelacord:ice-servers'),
 	getPeers: () => ipcRenderer.invoke('pelacord:peers'),
 	getDesktopSources: () => ipcRenderer.invoke('pelacord:desktop-sources'),
 	selectSource: (id) => ipcRenderer.invoke('pelacord:select-source', id),
