@@ -14,8 +14,9 @@
     "icons": "node scripts/make-icons.mjs",
     "electron": "electron .",
     "desktop": "electron .",
-    "dist": "vite build && electron-builder",
-    "release": "vite build && electron-builder --publish always"
+    "dist": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder",
+    "release": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder --publish always",
+    "fetch-yt-dlp": "node scripts/fetch-yt-dlp.mjs --force"
   },
   "repository": {
     "type": "git",
@@ -42,8 +43,8 @@
         "to": "icons"
       },
       {
-        "from": "resources/yt-dlp.exe",
-        "to": "yt-dlp.exe"
+        "from": "resources/yt-dlp",
+        "to": "yt-dlp"
       }
     ],
     "publish": [

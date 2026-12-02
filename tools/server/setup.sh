@@ -52,6 +52,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+StateDirectory=pelacord
 
 [Install]
 WantedBy=multi-user.target

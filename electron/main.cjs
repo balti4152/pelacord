@@ -480,10 +480,16 @@ function reconnectServer() {
 	connectServer();
 }
 
+/** Conexiones al servidor reutilizables: abrir una nueva (TLS) costaba ~200 ms por pedido. */
+const serverAgents = {
+	'https:': new https.Agent({keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16}),
+	'http:': new http.Agent({keepAlive: true, keepAliveMsecs: 30000, maxSockets: 16}),
+};
+
 function serverRequest(pathname, options = {}) {
 	const target = new URL(pathname, serverConfig.url);
 	const client = target.protocol === 'http:' ? http : https;
-	return client.request(target, {...options, headers: {...options.headers, 'x-pelacord-key': serverConfig.key}});
+	return client.request(target, {agent: serverAgents[target.protocol], ...options, headers: {...options.headers, 'x-pelacord-key': serverConfig.key}});
 }
 
 /** El servidor pide un archivo mío para otro: se lee del servidor local y se le sube en streaming. */
@@ -855,12 +861,19 @@ ipcMain.handle('pelacord:set-network-peers', (_event, value) => {
 
 // ---------- yt-dlp (bajar el audio de un link, para el reproductor de música) ----------
 
-/** Ruta del binario: empaquetado vive en resources, en desarrollo en la carpeta del proyecto. */
+/**
+ * Ruta del binario: empaquetado vive en resources, en desarrollo en la carpeta del proyecto.
+ * Se prefiere la versión "desempaquetada" (carpeta yt-dlp/ con _internal): la de un solo .exe se
+ * descomprime sola en cada corrida y tardaba ~1,5 s en arrancar, contra ~0,6 s de esta.
+ */
 function ytDlpPath() {
-	const packaged = process.resourcesPath ? path.join(process.resourcesPath, 'yt-dlp.exe') : null;
-	if (packaged && fs.existsSync(packaged)) return packaged;
-	const dev = path.join(__dirname, '..', 'resources', 'yt-dlp.exe');
-	return fs.existsSync(dev) ? dev : null;
+	const roots = [process.resourcesPath, path.join(__dirname, '..', 'resources')].filter(Boolean);
+	for (const root of roots) {
+		for (const candidate of [path.join(root, 'yt-dlp', 'yt-dlp.exe'), path.join(root, 'yt-dlp.exe')]) {
+			if (fs.existsSync(candidate)) return candidate;
+		}
+	}
+	return null;
 }
 
 /** Procesos de yt-dlp vivos. Sin esto quedan huérfanos cuando se cierra o reinicia la app. */
@@ -900,9 +913,11 @@ function runYtDlp(args, timeoutMs = 60000, onSpawn) {
 			resolve({ok: false, error: 'yt-dlp no está disponible'});
 			return;
 		}
-		// yt-dlp uses Electron's bundled Node for YouTube's JavaScript player.
-		const runtime = `node:${process.execPath}`;
-		const child = spawn(bin, ['--js-runtimes', runtime, ...args], {
+		// OJO: antes se le pasaba "--js-runtimes node:<Electron>" para resolver el reproductor web de
+		// YouTube. Desde fines de 2026 YouTube rechaza con 403 TODOS los links que salen por ese camino
+		// (probado: 4 de 4 temas), y la música tardaba en fallar, reintentaba y muchas veces no sonaba.
+		// Sin runtime, yt-dlp usa los clientes que no necesitan JavaScript y los links andan (4 de 4).
+		const child = spawn(bin, args, {
 			windowsHide: true,
 			env: {...process.env, ELECTRON_RUN_AS_NODE: '1'},
 		});
@@ -1196,21 +1211,146 @@ function resolveAudioCached(target) {
 	return promise;
 }
 
-/** El próximo tema de la cola: se resuelve en segundo plano para que arranque al instante. */
+// ---------- Caché de música en el servidor ----------
+//
+// Oracle no puede bajar de YouTube (bloquea las IPs de datacenter). Entonces la primera PC que pone
+// un tema lo sube al servidor (YouTube le da el tema entero en ~0,5 s si se pide por rangos) y de
+// ahí en más todos lo bajan del servidor: arranca en ~0,2 s, sin correr yt-dlp.
+
+/** Id de YouTube de un link o de un id suelto (los temas de la Jam vienen de las dos formas). */
+function youtubeId(target) {
+	const value = String(target || '').trim();
+	if (/^[\w-]{11}$/.test(value)) return value;
+	try {
+		const url = new URL(value);
+		if (/(^|\.)youtu\.be$/.test(url.hostname)) return /^\/([\w-]{11})/.exec(url.pathname)?.[1] ?? null;
+		if (/(^|\.)youtube\.com$/.test(url.hostname)) {
+			const id = url.searchParams.get('v') ?? /^\/(?:shorts|embed|live)\/([\w-]{11})/.exec(url.pathname)?.[1];
+			return id && /^[\w-]{11}$/.test(id) ? id : null;
+		}
+	} catch {
+		// no es un link
+	}
+	return null;
+}
+
+const serverSongs = new Set();
+const songUploads = new Set();
+
+/** ¿El servidor ya tiene el tema? Si tarda más de 1,5 s se sigue por yt-dlp. */
+function serverHasSong(id) {
+	if (!id || !serverConfig.key) return Promise.resolve(false);
+	if (serverSongs.has(id)) return Promise.resolve(true);
+	return new Promise((resolve) => {
+		const request = serverRequest(`/music/${id}`, {method: 'HEAD', timeout: 1500});
+		request.on('response', (response) => {
+			response.resume();
+			const ok = response.statusCode === 200;
+			if (ok) serverSongs.add(id);
+			resolve(ok);
+		});
+		request.on('timeout', () => request.destroy());
+		request.on('error', () => resolve(false));
+		request.end();
+	});
+}
+
+/** Baja el tema entero de YouTube (rápido, por rango) y lo sube al servidor. En segundo plano. */
+async function uploadSong(id, source) {
+	if (!id || !source?.url || !serverConfig.key || songUploads.has(id) || serverSongs.has(id)) return;
+	songUploads.add(id);
+	try {
+		if (await serverHasSong(id)) return;
+		const headers = {'User-Agent': AUDIO_USER_AGENT, Range: 'bytes=0-'};
+		for (const name of ['User-Agent', 'Accept', 'Accept-Language', 'Referer', 'Origin']) {
+			if (typeof source.headers?.[name] === 'string') headers[name] = source.headers[name];
+		}
+		await new Promise((resolve) => {
+			const download = https.get(source.url, {headers, family: 4, timeout: 30000}, (remote) => {
+				const size = Number(remote.headers['content-length']);
+				const type = String(remote.headers['content-type'] || 'audio/mp4').split(';')[0].trim();
+				if ((remote.statusCode !== 200 && remote.statusCode !== 206) || !(size > 10000)) {
+					remote.resume();
+					resolve();
+					return;
+				}
+				const upload = serverRequest(`/music/${id}`, {method: 'PUT', headers: {'content-type': type, 'content-length': String(size)}});
+				upload.on('response', (reply) => {
+					reply.resume();
+					if (reply.statusCode === 201 || reply.statusCode === 204) serverSongs.add(id);
+					resolve();
+				});
+				upload.on('error', () => {
+					remote.destroy();
+					resolve();
+				});
+				remote.on('error', () => {
+					upload.destroy();
+					resolve();
+				});
+				remote.pipe(upload);
+			});
+			download.on('timeout', () => download.destroy());
+			download.on('error', () => resolve());
+		});
+	} catch (error) {
+		console.warn('[pelacord] no se pudo subir el tema al servidor:', String(error));
+	} finally {
+		songUploads.delete(id);
+	}
+}
+
+/** Sirve un tema desde la caché del servidor. Devuelve false si no se pudo (y no mandó nada). */
+function pipeServerSong(id, req, res) {
+	return new Promise((resolve) => {
+		const upstream = serverRequest(`/music/${id}`, {method: 'GET', headers: req.headers.range ? {Range: req.headers.range} : {}});
+		upstream.on('response', (remote) => {
+			if (remote.statusCode !== 200 && remote.statusCode !== 206) {
+				remote.resume();
+				serverSongs.delete(id);
+				resolve(false);
+				return;
+			}
+			const headers = {'Content-Type': remote.headers['content-type'] || 'audio/mp4', 'Accept-Ranges': 'bytes'};
+			for (const name of ['content-length', 'content-range']) {
+				if (remote.headers[name] !== undefined) headers[name] = remote.headers[name];
+			}
+			res.writeHead(remote.statusCode, headers);
+			void pipeline(remote, res).then(() => resolve(true), () => resolve(true));
+		});
+		upstream.on('error', () => resolve(res.headersSent));
+		res.once('close', () => upstream.destroy());
+		upstream.end();
+	});
+}
+
+/** Resuelve con yt-dlp y, de paso, deja el tema subido al servidor para los demás. */
+function resolveAndShare(target) {
+	return resolveAudioCached(target).then((source) => {
+		const id = youtubeId(target);
+		if (source && id) void uploadSong(id, source);
+		return source;
+	});
+}
+
+/** El próximo tema de la cola: se prepara en segundo plano para que arranque al instante. */
 ipcMain.on('pelacord:yt-prefetch', (_event, target) => {
-	void resolveAudioCached(target).catch(() => {});
+	void serverHasSong(youtubeId(target)).then((cached) => (cached ? null : resolveAndShare(target))).catch(() => {});
 });
 
 /**
  * Devuelve la URL del audio (para streamear, sin descargar el archivo), servida por el proxy local.
  */
 ipcMain.handle('pelacord:yt-audio-url', async (_event, target) => {
-	const source = await resolveAudioCached(target);
-	if (!source) return null;
+	const id = youtubeId(target);
+	// Primero la caché del servidor: si ya lo puso alguien, ni se corre yt-dlp.
+	const cached = await serverHasSong(id);
+	const source = cached ? null : await resolveAndShare(target);
+	if (!cached && !source) return null;
 	// Se sirve desde la app (ver serveAudio): así no depende de IPv6 ni de las cabeceras de CORS
 	// de googlevideo, y si la URL vence se vuelve a resolver sola.
 	const token = crypto.randomUUID();
-	audioStreams.set(token, {target: String(target || ''), source});
+	audioStreams.set(token, {target: String(target || ''), source, cachedId: cached ? id : null});
 	// Se guardan las últimas 20 para no crecer sin control (una por tema que suena).
 	if (audioStreams.size > 20) {
 		const [oldest] = audioStreams.keys();
@@ -2102,6 +2242,17 @@ async function serveAudio(token, req, res) {
 			res.writeHead(404);
 			res.end();
 			return;
+		}
+		if (entry.cachedId) {
+			if (await pipeServerSong(entry.cachedId, req, res)) return;
+			if (res.headersSent || res.destroyed) return;
+			// El servidor no lo tiene más (o no responde): se sigue por YouTube como siempre.
+			entry.cachedId = null;
+			entry.source = await resolveAndShare(entry.target);
+			if (!entry.source) {
+				res.writeHead(502).end();
+				return;
+			}
 		}
 		let status = 0;
 		const previous = entry.source;

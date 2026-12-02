@@ -8,11 +8,15 @@
 //    sube en streaming a POST /r/<pedido> y acá se le pasa directo al que lo pidió (con Range).
 // 3. TURN: GET /turn da credenciales temporales para coturn, así la voz y el video conectan
 //    aunque los dos estén detrás de routers que no se dejan atravesar.
+// 4. Música: GET/PUT /music/<id de YouTube> guarda los temas que suben las PCs (ver más abajo).
 //
 // Todo pide la clave del grupo (PELACORD_KEY). Variables: PELACORD_KEY, TURN_SECRET, TURN_HOST,
 // PORT (por defecto 7788, sólo en 127.0.0.1: afuera se entra por Caddy).
 const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
+const path = require('path');
+const {pipeline} = require('stream/promises');
 const {WebSocketServer, WebSocket} = require('ws');
 
 const PORT = Number(process.env.PORT || 7788);
@@ -177,6 +181,118 @@ function turnCredentials() {
 	};
 }
 
+// ---------- Caché de música ----------
+//
+// Oracle no puede bajar de YouTube (bloquea las IPs de datacenter), así que la llenan las PCs:
+// la primera que pone un tema lo sube (PUT /music/<id>) y de ahí en más todos lo bajan de acá.
+// Se guardan como mucho MUSIC_MAX_GB; cuando se pasa, se borran los menos escuchados hace más tiempo.
+
+const MUSIC_DIR = process.env.MUSIC_DIR || '/var/lib/pelacord/music';
+const MUSIC_MAX = Number(process.env.MUSIC_MAX_GB || 20) * 1024 ** 3;
+const MUSIC_ID = /^[\w-]{11}$/;
+const MUSIC_TYPES = new Set(['audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg']);
+const uploadsInFlight = new Set();
+fs.mkdirSync(MUSIC_DIR, {recursive: true});
+
+function musicPaths(id) {
+	return {file: path.join(MUSIC_DIR, `${id}.audio`), meta: path.join(MUSIC_DIR, `${id}.json`)};
+}
+
+async function serveMusic(req, res, id) {
+	const {file, meta} = musicPaths(id);
+	const stat = await fs.promises.stat(file).catch(() => null);
+	if (!stat) {
+		res.writeHead(404).end();
+		return;
+	}
+	let type = 'audio/mp4';
+	try {
+		type = JSON.parse(await fs.promises.readFile(meta, 'utf8')).type || type;
+	} catch {
+		// sin datos: m4a
+	}
+	const now = new Date();
+	fs.promises.utimes(file, now, now).catch(() => {});
+	let start = 0;
+	let end = stat.size - 1;
+	const headers = {'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable'};
+	const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+	if (range && (range[1] || range[2])) {
+		if (range[1]) {
+			start = Number(range[1]);
+			if (range[2]) end = Math.min(Number(range[2]), end);
+		} else start = Math.max(0, stat.size - Number(range[2]));
+		if (start > end) {
+			res.writeHead(416, {'Content-Range': `bytes */${stat.size}`}).end();
+			return;
+		}
+		headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+	}
+	headers['Content-Length'] = end - start + 1;
+	res.writeHead(range && (range[1] || range[2]) ? 206 : 200, headers);
+	if (req.method === 'HEAD') {
+		res.end();
+		return;
+	}
+	fs.createReadStream(file, {start, end}).on('error', () => res.destroy()).pipe(res);
+}
+
+async function receiveMusic(req, res, id) {
+	const {file, meta} = musicPaths(id);
+	const type = String(req.headers['content-type'] || '').split(';')[0].trim();
+	const size = Number(req.headers['content-length']);
+	if (!MUSIC_TYPES.has(type) || !(size > 10000 && size < 40 * 1024 * 1024)) {
+		res.writeHead(400).end();
+		req.resume();
+		return;
+	}
+	if (uploadsInFlight.has(id) || await fs.promises.stat(file).then(() => true, () => false)) {
+		res.writeHead(204).end();
+		req.resume();
+		return;
+	}
+	uploadsInFlight.add(id);
+	const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+	try {
+		await pipeline(req, fs.createWriteStream(tmp));
+		const stat = await fs.promises.stat(tmp);
+		if (stat.size !== size) throw new Error('incompleto');
+		await fs.promises.writeFile(meta, JSON.stringify({type}));
+		await fs.promises.rename(tmp, file);
+		log('tema guardado', id, `${Math.round(size / 1024)} KB`);
+		res.writeHead(201).end();
+		void trimMusic();
+	} catch {
+		fs.promises.unlink(tmp).catch(() => {});
+		if (!res.headersSent) res.writeHead(400).end();
+	} finally {
+		uploadsInFlight.delete(id);
+	}
+}
+
+let trimming = false;
+async function trimMusic() {
+	if (trimming) return;
+	trimming = true;
+	try {
+		const names = (await fs.promises.readdir(MUSIC_DIR)).filter((name) => name.endsWith('.audio'));
+		const files = await Promise.all(names.map(async (name) => {
+			const stat = await fs.promises.stat(path.join(MUSIC_DIR, name));
+			return {id: name.slice(0, -6), size: stat.size, used: stat.mtimeMs};
+		}));
+		let total = files.reduce((sum, item) => sum + item.size, 0);
+		for (const item of files.sort((a, b) => a.used - b.used)) {
+			if (total <= MUSIC_MAX) break;
+			const {file, meta} = musicPaths(item.id);
+			await fs.promises.unlink(file).catch(() => {});
+			await fs.promises.unlink(meta).catch(() => {});
+			total -= item.size;
+		}
+	} finally {
+		trimming = false;
+	}
+}
+
 // ---------- HTTP ----------
 
 const server = http.createServer((req, res) => {
@@ -199,6 +315,17 @@ const server = http.createServer((req, res) => {
 	if (upload && req.method === 'POST') {
 		receiveUpload(req, res, upload[1]);
 		return;
+	}
+	const music = /^\/music\/([\w-]+)$/.exec(url.pathname);
+	if (music && MUSIC_ID.test(music[1])) {
+		if (req.method === 'GET' || req.method === 'HEAD') {
+			serveMusic(req, res, music[1]).catch(() => res.destroy());
+			return;
+		}
+		if (req.method === 'PUT') {
+			receiveMusic(req, res, music[1]).catch(() => res.destroy());
+			return;
+		}
 	}
 	if (url.pathname === '/turn') {
 		res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(turnCredentials()));
