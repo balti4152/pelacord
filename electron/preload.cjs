@@ -120,6 +120,14 @@ contextBridge.exposeInMainWorld('pelacordTransport', {
 	},
 	setBadge: (payload) => ipcRenderer.send('pelacord:badge', payload),
 	setTitleBar: (payload) => ipcRenderer.send('pelacord:set-titlebar', payload),
+	/** Botones propios de la ventana: 'minimize' | 'maximize' | 'close'. */
+	windowControl: (action) => ipcRenderer.send('pelacord:window-control', action),
+	isMaximized: () => ipcRenderer.invoke('pelacord:window-maximized'),
+	onWindowState: (callback) => {
+		const handler = (_event, state) => callback(state);
+		ipcRenderer.on('pelacord:window-state', handler);
+		return () => ipcRenderer.removeListener('pelacord:window-state', handler);
+	},
 	onNotificationClick: (callback) => {
 		const handler = (_event, message) => callback(message);
 		ipcRenderer.on('pelacord:notification-click', handler);

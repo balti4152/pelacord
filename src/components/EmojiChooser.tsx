@@ -1,7 +1,6 @@
 import {memo, useCallback, useEffect, useState} from 'react';
 import EmojiPicker, {EmojiStyle, Theme, type EmojiClickData} from 'emoji-picker-react';
 import type {EmojiData} from 'emoji-picker-react/dist/types/exposedTypes';
-import {useStore} from '@/state/store';
 
 /**
  * Datos de emojis en español, cargados una sola vez (promesa cacheada a nivel de módulo).
@@ -36,8 +35,7 @@ export function EmojiChooser({
 	onSelect: (emoji: string) => void;
 	onClose: () => void;
 }): JSX.Element {
-	const {state} = useStore();
-	const theme = state.settings.theme === 'light' ? Theme.LIGHT : Theme.DARK;
+	const theme = Theme.DARK;
 	const [emojiData, setEmojiData] = useState<EmojiData | null>(null);
 
 	useEffect(() => {

@@ -7,6 +7,9 @@ import '@/styles/theme.css';
 import '@/styles/global.css';
 import '@/styles/app.css';
 import '@/styles/world.css';
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
+import '@/styles/redesign.css';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

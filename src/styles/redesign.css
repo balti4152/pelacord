@@ -1,0 +1,1252 @@
+/*
+ * Rediseño de PelaCord, estilo React Bits: superficies planas casi negras con un borde de 1px,
+ * texto blanco sin efectos y el color del tema usado con moderación (botón principal, selección,
+ * menciones). El fondo animado del tema se ve en los espacios entre paneles y en la bienvenida.
+ * Nada de degradés en el texto, brillos ni vidrio.
+ *
+ * Va DESPUÉS de app.css y world.css: pisa tokens y estilos base sin tocar la lógica.
+ * Cada tema define su acento en [data-theme] (ver src/lib/themes.ts).
+ */
+
+/* ------------------------------------------------------------------ temas --- */
+
+:root,
+:root[data-theme='dusk'] {
+	--accent: #9a5cff;
+	--accent-rgb: 154 92 255;
+	--on-accent: #ffffff;
+}
+
+:root[data-theme='nebula'] {
+	--accent: #8b5cf6;
+	--accent-rgb: 139 92 246;
+	--on-accent: #ffffff;
+}
+
+:root[data-theme='rays'] {
+	--accent: #a78bfa;
+	--accent-rgb: 167 139 250;
+	--on-accent: #12082a;
+}
+
+:root[data-theme='ocean'] {
+	--accent: #3b9eff;
+	--accent-rgb: 59 158 255;
+	--on-accent: #ffffff;
+}
+
+:root[data-theme='aurora'] {
+	--accent: #2fcf8f;
+	--accent-rgb: 47 207 143;
+	--on-accent: #04140d;
+}
+
+:root[data-theme='dune'] {
+	--accent: #f59042;
+	--accent-rgb: 245 144 66;
+	--on-accent: #1a0b02;
+}
+
+:root[data-theme='silk'] {
+	--accent: #ededf0;
+	--accent-rgb: 237 237 240;
+	--on-accent: #0b0b0d;
+}
+
+/* ------------------------------------------------------- tokens globales --- */
+
+:root {
+	--font-sans: 'Geist Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	--font-mono: 'Geist Mono Variable', ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+	--radius-sm: 0.5rem;
+	--radius-md: 0.625rem;
+	--radius-lg: 0.75rem;
+	--radius-xl: 1rem;
+	--radius-2xl: 1.125rem;
+
+	/* Superficies (de más hundida a más elevada) */
+	--surface-0: #08070b;
+	--surface-1: #0e0d12;
+	--surface-2: #131218;
+	--surface-3: #1a1920;
+	--surface-4: #222129;
+	--line: rgb(255 255 255 / 0.07);
+	--line-strong: rgb(255 255 255 / 0.11);
+
+	/* Los tokens de Fluxer pasan a la paleta nueva */
+	--brand-primary: var(--accent);
+	--brand-secondary: color-mix(in srgb, var(--accent) 88%, black);
+	--brand-primary-light: color-mix(in srgb, var(--accent) 55%, white);
+	--text-on-brand-primary: var(--on-accent);
+	--text-link: color-mix(in srgb, var(--accent) 55%, white);
+	--markup-mention-text: color-mix(in srgb, var(--accent) 45%, white);
+	--markup-mention-fill: rgb(var(--accent-rgb) / 0.14);
+	--markup-mention-border: transparent;
+	--text-selection: rgb(var(--accent-rgb) / 0.3);
+	--border-color: var(--line);
+	--border-color-hover: var(--line-strong);
+	--border-color-focus: rgb(var(--accent-rgb) / 0.55);
+	--accent-primary: var(--accent);
+
+	--background-primary: var(--surface-1);
+	--background-secondary: var(--surface-1);
+	--background-secondary-lighter: var(--surface-1);
+	--background-secondary-alt: var(--surface-2);
+	--background-tertiary: var(--surface-3);
+	--background-textarea: var(--surface-2);
+	--background-channel-header: var(--surface-1);
+	--background-modifier-hover: rgb(255 255 255 / 0.045);
+	--background-modifier-selected: rgb(255 255 255 / 0.075);
+	--background-modifier-accent: var(--line);
+	--button-secondary-fill: var(--surface-3);
+	--button-secondary-active-fill: var(--surface-4);
+
+	--text-primary: #f2f1f5;
+	--text-chat: #e6e4ec;
+	--text-secondary: #cfccd8;
+	--text-primary-muted: #a9a5b5;
+	--text-tertiary: #85808f;
+	--text-tertiary-muted: #6f6a79;
+
+	--shadow-sm: none;
+	--shadow-md: 0 8px 24px -12px rgb(0 0 0 / 0.6);
+	--shadow-lg: 0 16px 40px -16px rgb(0 0 0 / 0.7);
+	--shadow-xl: 0 24px 64px -20px rgb(0 0 0 / 0.8);
+
+	--transition-fast: 120ms ease;
+	--transition-normal: 180ms ease;
+
+	--scrollbar-thumb-bg: rgb(255 255 255 / 0.09);
+	--scrollbar-thumb-bg-hover: rgb(255 255 255 / 0.18);
+
+	--sidebar-width: 16rem;
+	--members-width: 15rem;
+}
+
+html,
+body {
+	background-color: var(--surface-0);
+}
+
+body {
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
+}
+
+::selection {
+	background: rgb(var(--accent-rgb) / 0.3);
+}
+
+::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+	background-color: var(--scrollbar-thumb-bg);
+	border: 3px solid transparent;
+	border-radius: 999px;
+	background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background-color: var(--scrollbar-thumb-bg-hover);
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+/* ------------------------------------------------------- fondo de la app --- */
+
+.app-background {
+	position: fixed;
+	inset: 0;
+	z-index: 0;
+	overflow: hidden;
+	pointer-events: none;
+	background: var(--surface-0);
+}
+
+/* Sin animación: una luz quieta del color elegido. */
+.app-background-glow {
+	position: absolute;
+	inset: 0;
+	background:
+		radial-gradient(60% 55% at 15% 100%, color-mix(in srgb, var(--bg-color, var(--accent)) 28%, transparent), transparent 70%),
+		radial-gradient(50% 50% at 95% 0%, color-mix(in srgb, var(--bg-color, var(--accent)) 18%, transparent), transparent 70%);
+}
+
+.app-background-canvas {
+	position: absolute;
+	inset: 0;
+	opacity: 0;
+	animation: bg-in 1.2s ease forwards;
+}
+
+.app-background-canvas > * {
+	position: absolute !important;
+	inset: 0;
+	width: 100% !important;
+	height: 100% !important;
+}
+
+@keyframes bg-in {
+	to {
+		opacity: 1;
+	}
+}
+
+.app-background.is-hero .app-background-veil {
+	display: none;
+}
+
+/* Adentro de la app: los costados (barra lateral y miembros) se oscurecen un poco para leerse. */
+.app-background.is-app .app-background-veil {
+	position: absolute;
+	inset: 0;
+	background:
+		linear-gradient(90deg, rgb(7 6 10 / 0.72) 0, rgb(7 6 10 / 0.35) 18rem, rgb(7 6 10 / 0) 40%, rgb(7 6 10 / 0) 60%, rgb(7 6 10 / 0.35) calc(100% - 16rem), rgb(7 6 10 / 0.7) 100%),
+		linear-gradient(180deg, rgb(7 6 10 / 0.35), transparent 30%);
+}
+
+/* ------------------------------------------------------- botones de ventana --- */
+
+.window-drag-strip {
+	position: fixed;
+	top: 0;
+	left: 0;
+	right: 8.75rem;
+	height: 0.625rem;
+	z-index: 9000;
+	-webkit-app-region: drag;
+}
+
+.window-controls {
+	position: fixed;
+	top: 0;
+	right: 0;
+	z-index: 9001;
+	display: flex;
+	-webkit-app-region: no-drag;
+}
+
+.window-control {
+	display: grid;
+	place-items: center;
+	width: 2.875rem;
+	height: 2.125rem;
+	color: var(--text-primary-muted);
+	background: transparent;
+	transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.window-control:hover {
+	background-color: rgb(255 255 255 / 0.08);
+	color: var(--text-primary);
+}
+
+.window-control.is-close:hover {
+	background-color: #e5484d;
+	color: #ffffff;
+}
+
+/* ---------------------------------------------------------------- paneles --- */
+/*
+ * Layout: barra lateral y miembros van directo sobre el fondo animado; en el medio, UNA tarjeta
+ * con los cuatro bordes redondeados (chat, llamada, música, Pelaflix…).
+ */
+
+.app-shell {
+	position: relative;
+	z-index: 1;
+	gap: 0.5rem;
+	padding: 0.625rem;
+	background: transparent;
+}
+
+.app-shell > * {
+	min-height: 0;
+}
+
+.app-shell > :not(.sidebar):not(.members) {
+	border-radius: var(--radius-2xl);
+	overflow: hidden;
+	background-color: rgb(14 13 18 / 0.94);
+	border: 1px solid var(--line);
+	box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.9);
+}
+
+.app-shell > .members {
+	background: transparent;
+	border: 0;
+}
+
+/* Con la lista de miembros oculta, la cabecera llega hasta los botones de la ventana. */
+:root {
+	--window-controls-width: 8.75rem;
+}
+
+/* ------------------------------------------------------------ barra lateral --- */
+
+.sidebar {
+	/* Transparente: el oscurecimiento lo hace el velo del fondo (sin bordes duros). */
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	padding-bottom: 0.25rem;
+}
+
+.sidebar-header {
+	height: 3.5rem;
+	padding: 0 1.125rem;
+	background: transparent;
+	border-bottom: 0;
+	font-size: 0.9375rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	-webkit-app-region: drag;
+}
+
+.sidebar-header > * {
+	-webkit-app-region: no-drag;
+}
+
+.sidebar-logo {
+	width: 1.625rem;
+	height: 1.625rem;
+	border-radius: 0.45rem;
+}
+
+.sidebar-nav {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 0 0.625rem 0.75rem;
+	margin-bottom: 0.5rem;
+	border-bottom: 1px solid var(--line);
+}
+
+.sidebar-nav > button,
+.sidebar-nav .music-button,
+.sidebar-nav .world-button,
+.sidebar-nav .movies-button {
+	display: flex !important;
+	align-items: center;
+	gap: 0.625rem;
+	width: 100% !important;
+	height: 2.125rem;
+	margin: 0 !important;
+	padding: 0 0.625rem !important;
+	border: 0 !important;
+	border-radius: var(--radius-sm) !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--text-primary-muted) !important;
+	font-size: 0.875rem !important;
+	font-weight: 500 !important;
+	transition: background-color var(--transition-fast), color var(--transition-fast) !important;
+}
+
+.sidebar-nav > button svg {
+	width: 1rem;
+	height: 1rem;
+	color: var(--text-tertiary);
+	flex-shrink: 0;
+}
+
+.sidebar-nav > button:hover {
+	background: rgb(255 255 255 / 0.05) !important;
+	color: var(--text-primary) !important;
+}
+
+.sidebar-nav > button[aria-current='page'] {
+	background: rgb(255 255 255 / 0.08) !important;
+	color: var(--text-primary) !important;
+}
+
+.sidebar-nav > button[aria-current='page'] svg {
+	color: var(--accent);
+}
+
+.sidebar-nav .music-button-avatars {
+	margin-left: auto;
+}
+
+.channel-category {
+	margin-top: 1rem;
+}
+
+.channel-category-header {
+	padding: 0.25rem 1.125rem 0.375rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--text-tertiary);
+}
+
+.channel {
+	width: calc(100% - 1.25rem);
+	height: 2.125rem;
+	margin: 1px 0.625rem;
+	padding: 0 0.625rem;
+	border-radius: var(--radius-sm);
+	color: var(--text-tertiary);
+	font-size: 0.875rem;
+	font-weight: 500;
+	transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.channel svg {
+	width: 1rem;
+	height: 1rem;
+}
+
+.channel:hover {
+	background-color: rgb(255 255 255 / 0.05);
+	color: var(--text-secondary);
+}
+
+.channel.is-active {
+	color: var(--text-primary);
+	background-color: rgb(255 255 255 / 0.08);
+}
+
+.channel.is-active svg {
+	color: var(--accent);
+}
+
+.channel.is-unread {
+	color: var(--text-primary);
+}
+
+.user-panel {
+	height: 3.25rem;
+	margin: 0.375rem 0.625rem 0;
+	padding: 0 0.375rem;
+	border-radius: var(--radius-md);
+	background-color: rgb(255 255 255 / 0.04);
+	border: 1px solid var(--line);
+}
+
+.user-panel-name {
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+
+.user-panel-sub {
+	display: none;
+}
+
+/* ------------------------------------------------------------------ chat --- */
+
+.chat-header {
+	height: 3.5rem;
+	padding: 0 1.25rem;
+	background: transparent;
+	border-bottom: 1px solid var(--line);
+	gap: 0.5rem;
+}
+
+.chat-header-title {
+	font-size: 0.9375rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.chat-header-title svg {
+	width: 1.125rem;
+	height: 1.125rem;
+	color: var(--text-tertiary);
+}
+
+.chat-header-topic {
+	color: var(--text-tertiary);
+	font-weight: 400;
+}
+
+.chat-header-tools .icon-btn {
+	width: 2rem;
+	height: 2rem;
+	color: var(--text-tertiary);
+}
+
+.chat-header-tools .icon-btn svg {
+	width: 1.125rem;
+	height: 1.125rem;
+}
+
+.chat-header-tools .icon-btn:hover {
+	color: var(--text-primary);
+	background-color: rgb(255 255 255 / 0.06);
+}
+
+.chat-header-tools .icon-btn.is-active {
+	color: var(--text-primary);
+	background-color: rgb(255 255 255 / 0.06);
+}
+
+.message-author {
+	font-size: 0.9375rem;
+	font-weight: 600;
+	letter-spacing: -0.005em;
+}
+
+.message-timestamp {
+	font-size: 0.75rem;
+	color: var(--text-tertiary-muted);
+}
+
+.message-content {
+	font-size: 0.9375rem;
+	line-height: 1.45;
+}
+
+.message:hover {
+	background-color: rgb(255 255 255 / 0.02);
+}
+
+.composer {
+	padding: 0 1.25rem 1.25rem;
+}
+
+.composer-box {
+	border-radius: var(--radius-lg);
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	box-shadow: none;
+	transition: border-color var(--transition-fast);
+}
+
+.composer-box:focus-within {
+	border-color: var(--line-strong);
+}
+
+.composer-box .composer-btn,
+.composer-actions button {
+	color: var(--text-tertiary);
+}
+
+.composer-box .composer-btn:hover,
+.composer-actions button:hover {
+	color: var(--text-primary);
+}
+
+.embed {
+	border-radius: var(--radius-md);
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	border-left: 1px solid var(--line);
+}
+
+.embed-title,
+.embed-title a {
+	color: var(--text-primary);
+}
+
+.divider {
+	margin: 1.5rem 1.25rem 0.5rem;
+	color: var(--text-tertiary-muted);
+	font-size: 0.6875rem;
+	font-weight: 500;
+	text-transform: none;
+	letter-spacing: 0.02em;
+}
+
+.divider::before,
+.divider::after {
+	background-color: var(--line);
+}
+
+/* --------------------------------------------------------------- miembros --- */
+
+.members-scroll > :first-child .members-group-header {
+	padding-top: 0.25rem;
+}
+
+.members-count {
+	margin-left: 0.25rem;
+	color: var(--text-tertiary-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.member.is-offline {
+	opacity: 0.5;
+}
+
+.members {
+	padding: 0 0.25rem;
+	border-left: 0 !important;
+}
+
+.members-group-header {
+	padding: 1.25rem 0.625rem 0.375rem;
+	font-size: 0.75rem;
+	font-weight: 500;
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--text-tertiary);
+}
+
+.member {
+	gap: 0.625rem;
+	padding: 0.3rem 0.625rem;
+	border-radius: var(--radius-sm);
+}
+
+.member:hover {
+	background-color: rgb(255 255 255 / 0.04);
+}
+
+.member-name {
+	font-size: 0.875rem;
+	font-weight: 500;
+}
+
+/* ------------------------------------------------------- botones y campos --- */
+
+.button {
+	height: 2.25rem;
+	padding: 0 1rem;
+	border-radius: var(--radius-md);
+	font-weight: 550;
+	transition: background-color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.button.primary {
+	background-color: var(--accent);
+	color: var(--on-accent);
+	box-shadow: none;
+}
+
+.button.primary:hover {
+	background-color: color-mix(in srgb, var(--accent) 88%, white);
+}
+
+.button.primary:disabled {
+	opacity: 0.45;
+}
+
+.button.secondary {
+	background-color: var(--surface-3);
+	border: 1px solid var(--line);
+	color: var(--text-primary);
+}
+
+.button.secondary:hover {
+	background-color: var(--surface-4);
+}
+
+.input,
+.textarea,
+.select {
+	border-radius: var(--radius-md);
+	background-color: var(--surface-2);
+	border: 1px solid var(--line-strong);
+	box-shadow: none;
+	transition: border-color var(--transition-fast);
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+	border-color: rgb(var(--accent-rgb) / 0.6);
+	box-shadow: none;
+}
+
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+	accent-color: var(--accent);
+}
+
+/* ------------------------------------------------------------------ modales --- */
+
+.modal-backdrop {
+	background-color: rgb(3 2 6 / 0.72);
+}
+
+.modal {
+	border-radius: var(--radius-2xl);
+	background-color: var(--surface-1);
+	border: 1px solid var(--line-strong);
+	box-shadow: var(--shadow-xl);
+	animation: modal-in 200ms ease;
+}
+
+@keyframes modal-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.modal-nav {
+	background-color: var(--surface-0);
+	border-right: 1px solid var(--line);
+}
+
+.modal-nav-item {
+	border-radius: var(--radius-sm);
+	color: var(--text-tertiary);
+}
+
+.modal-nav-item:hover {
+	background-color: rgb(255 255 255 / 0.04);
+	color: var(--text-secondary);
+}
+
+.modal-nav-item.is-active {
+	color: var(--text-primary);
+	background-color: rgb(255 255 255 / 0.075);
+}
+
+.modal-title {
+	font-size: 1.375rem;
+	font-weight: 650;
+	letter-spacing: -0.02em;
+}
+
+/* ------------------------------------------------------- selector de tema --- */
+
+.theme-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+	gap: 0.5rem;
+	margin-bottom: 0.75rem;
+}
+
+.theme-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	padding: 0.375rem 0.375rem 0.625rem;
+	border-radius: var(--radius-lg);
+	background-color: var(--surface-2);
+	border: 1px solid var(--line);
+	text-align: left;
+	cursor: pointer;
+	transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.theme-card:hover {
+	border-color: var(--line-strong);
+	background-color: var(--surface-3);
+}
+
+.theme-card.is-active {
+	border-color: var(--swatch-b);
+}
+
+.theme-card-preview {
+	height: 3.75rem;
+	margin-bottom: 0.25rem;
+	border-radius: 0.5rem;
+	background:
+		radial-gradient(90% 100% at 30% 120%, var(--swatch-b), transparent 65%),
+		linear-gradient(180deg, #08070b, color-mix(in srgb, var(--swatch-a) 35%, #08070b));
+}
+
+.theme-card-dots {
+	display: none;
+}
+
+.theme-card-name {
+	padding: 0 0.25rem;
+	font-weight: 600;
+	font-size: 0.875rem;
+	color: var(--text-primary);
+}
+
+.theme-card-desc {
+	padding: 0 0.25rem;
+	font-size: 0.75rem;
+	color: var(--text-tertiary);
+	line-height: 1.3;
+}
+
+/* ------------------------------------------------------------- bienvenida --- */
+
+.onboarding {
+	position: relative;
+	z-index: 1;
+	background: transparent;
+}
+
+.onboarding-card {
+	width: min(24rem, 92vw);
+	padding: 2rem 1.75rem 1.5rem;
+	gap: 0.625rem;
+	border-radius: var(--radius-2xl);
+	background-color: rgb(14 13 18 / 0.94);
+	border: 1px solid var(--line-strong);
+	box-shadow: var(--shadow-xl);
+	text-align: left;
+}
+
+.onboarding-logo-img {
+	width: 3rem;
+	height: 3rem;
+	margin: 0 0 0.75rem;
+	border-radius: 0.75rem;
+}
+
+.onboarding-card h1 {
+	font-size: 1.5rem;
+	font-weight: 650;
+	letter-spacing: -0.025em;
+}
+
+.onboarding-card p {
+	margin-bottom: 0.5rem;
+}
+
+.onboarding-card .input,
+.onboarding-card .button {
+	height: 2.75rem;
+}
+
+.onboarding-switch {
+	align-self: center;
+	color: var(--text-tertiary);
+}
+
+.onboarding-switch:hover {
+	color: var(--text-primary);
+	text-decoration: none;
+}
+
+/* --------------------------------------------------------- menús y globos --- */
+
+.context-menu,
+.call-menu,
+.popover,
+.user-menu,
+.mention-picker {
+	border-radius: var(--radius-lg) !important;
+	background-color: var(--surface-2) !important;
+	border: 1px solid var(--line-strong) !important;
+	box-shadow: var(--shadow-lg) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.app-background-canvas,
+	.modal {
+		animation: none !important;
+	}
+
+	.app-background-canvas {
+		opacity: 1;
+	}
+}
+
+/* ------------------------------------------------------- selector de fondo --- */
+
+.bg-kind-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+	gap: 0.5rem;
+	margin-bottom: 0.875rem;
+}
+
+.bg-kind {
+	display: flex;
+	flex-direction: column;
+	gap: 0.125rem;
+	padding: 0.625rem 0.75rem;
+	border-radius: var(--radius-md);
+	background-color: var(--surface-2);
+	border: 1px solid var(--line);
+	text-align: left;
+	transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.bg-kind:hover {
+	background-color: var(--surface-3);
+}
+
+.bg-kind.is-active {
+	border-color: rgb(var(--accent-rgb) / 0.7);
+	background-color: rgb(var(--accent-rgb) / 0.08);
+}
+
+.bg-kind-name {
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: var(--text-primary);
+}
+
+.bg-kind-desc {
+	font-size: 0.75rem;
+	color: var(--text-tertiary);
+}
+
+.bg-controls {
+	display: flex;
+	align-items: flex-end;
+	gap: 1rem;
+	margin-bottom: 0.75rem;
+}
+
+.bg-control {
+	display: flex;
+	flex-direction: column;
+	gap: 0.375rem;
+	font-size: 0.8125rem;
+	color: var(--text-secondary);
+}
+
+.bg-control.is-wide {
+	flex: 1;
+}
+
+.bg-control input[type='color'] {
+	width: 3rem;
+	height: 2.25rem;
+	padding: 0.2rem;
+	border-radius: var(--radius-sm);
+	background: var(--surface-2);
+	border: 1px solid var(--line-strong);
+	cursor: pointer;
+}
+
+/* ------------------------------------------------------- compartir pantalla --- */
+
+.share-picker-grid {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 0.625rem;
+}
+
+.share-source {
+	background: var(--surface-2);
+	border-color: var(--line);
+	transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.share-source:hover {
+	background: var(--surface-3);
+	border-color: var(--line-strong);
+}
+
+.share-source[aria-pressed='true'] {
+	border-color: rgb(var(--accent-rgb) / 0.75);
+	background: rgb(var(--accent-rgb) / 0.08);
+}
+
+.share-preview {
+	background: var(--surface-0);
+}
+
+.share-preview.is-empty {
+	background:
+		radial-gradient(80% 80% at 50% 50%, rgb(255 255 255 / 0.04), transparent 70%),
+		var(--surface-0);
+}
+
+.share-preview-icon {
+	width: 2.5rem !important;
+	height: 2.5rem !important;
+	object-fit: contain;
+	opacity: 0.9;
+}
+
+/* --------------------------------------------------------------- llamadas --- */
+
+/* Grilla que entra entera: cada tarjeta tiene el tamaño calculado en CallStage (fitTiles). */
+.call-grid {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-content: center;
+	gap: 12px;
+	height: 100%;
+	overflow: hidden;
+}
+
+.call-grid .pcard {
+	flex: 0 0 auto;
+	width: var(--tile-w, 20rem);
+	height: var(--tile-h, 11.25rem);
+	aspect-ratio: auto;
+}
+
+.pcard {
+	border-radius: var(--radius-xl);
+	background-color: var(--surface-2);
+	border: 1px solid var(--line);
+}
+
+.pcard.is-speaking {
+	border-color: rgb(var(--accent-rgb) / 0.9);
+	box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.9);
+}
+
+.pcard-footer {
+	left: 0.625rem;
+	bottom: 0.625rem;
+	padding: 0.25rem 0.625rem;
+	border-radius: 999px;
+	background-color: rgb(0 0 0 / 0.55);
+	font-weight: 550;
+}
+
+.call-stage-controls {
+	gap: 0.5rem;
+}
+
+.call-control {
+	width: 2.875rem;
+	height: 2.875rem;
+	border-radius: 999px;
+	background-color: var(--surface-3);
+	border: 1px solid var(--line);
+	color: var(--text-secondary);
+	transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.call-control:hover {
+	background-color: var(--surface-4);
+	color: var(--text-primary);
+}
+
+/* Micrófono o audio apagados: en rojo, que es lo que se entiende. */
+.call-control.is-active {
+	background-color: rgb(229 72 77 / 0.16);
+	border-color: rgb(229 72 77 / 0.35);
+	color: #ff7b7f;
+}
+
+.call-control.is-danger {
+	width: 3.5rem;
+	background-color: #e5484d;
+	border-color: transparent;
+	color: #ffffff;
+}
+
+.call-control.is-danger:hover {
+	background-color: #f0565b;
+}
+
+.call-control.is-stop-share {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	width: auto;
+	padding: 0 1.125rem;
+	background-color: #e5484d;
+	border-color: transparent;
+	color: #ffffff;
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+
+.call-control.is-stop-share:hover {
+	background-color: #f0565b;
+}
+
+/* ------------------------------------------------------------------ música --- */
+/* Estilo Spotify: tarjetas oscuras parejas, botón de play que aparece, barra limpia. */
+
+.music-view {
+	background-color: rgb(14 13 18 / 0.94);
+}
+
+.music-header {
+	height: 3.5rem;
+	padding: 0 1.25rem;
+	padding-right: calc(var(--window-controls-width, 8.75rem) + 0.75rem);
+	background: transparent;
+	border-bottom: 1px solid var(--line);
+}
+
+.music-brand {
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.music-tabs {
+	padding: 0.2rem;
+	border-radius: 999px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+}
+
+.music-tabs button {
+	height: 1.9rem;
+	padding: 0 0.875rem;
+	border-radius: 999px;
+	font-size: 0.8125rem;
+	font-weight: 550;
+	color: var(--text-tertiary) !important;
+}
+
+.music-tabs button:hover {
+	background: transparent;
+	color: var(--text-primary) !important;
+}
+
+.music-tabs button.is-active {
+	background: var(--surface-4);
+	color: var(--text-primary) !important;
+}
+
+.music-session {
+	min-height: 2.25rem;
+	padding: 0.5rem 1.25rem;
+	background: transparent;
+	border-bottom: 1px solid var(--line);
+	color: var(--text-tertiary);
+}
+
+.music-body {
+	padding: 1.25rem 1.25rem 0;
+}
+
+.music-search {
+	height: 3rem;
+	padding: 0 1rem;
+	border-radius: 999px;
+	background: var(--surface-2);
+	border: 1px solid var(--line);
+	transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.music-search:focus-within {
+	border-color: var(--line-strong);
+	background: var(--surface-3);
+}
+
+.music-search .input {
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+}
+
+.music-grid-title {
+	margin: 1.5rem 0 0.875rem;
+	font-size: 1.25rem;
+	font-weight: 700;
+	letter-spacing: -0.015em;
+	color: var(--text-primary);
+}
+
+.music-grid {
+	grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+	gap: 0.5rem;
+}
+
+.music-card {
+	gap: 0.375rem;
+	padding: 0.75rem;
+	border-radius: var(--radius-lg);
+	background: transparent;
+	border: 0;
+	transition: background-color 200ms ease;
+}
+
+.music-card:hover:not(:disabled) {
+	transform: none;
+	filter: none;
+	background: rgb(255 255 255 / 0.06);
+}
+
+.music-card-art {
+	position: relative;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+.music-card-play {
+	position: absolute;
+	right: 0.5rem;
+	bottom: 0.5rem;
+	display: grid;
+	place-items: center;
+	width: 2.75rem;
+	height: 2.75rem;
+	border-radius: 999px;
+	background: #1ed760;
+	color: #000000;
+	box-shadow: 0 8px 16px rgb(0 0 0 / 0.4);
+	opacity: 0;
+	transform: translateY(0.5rem);
+	transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.music-card:hover .music-card-play {
+	opacity: 1;
+	transform: none;
+}
+
+.music-card-name {
+	margin-top: 0.25rem;
+	font-size: 0.9375rem;
+	font-weight: 650;
+	color: var(--text-primary);
+}
+
+.music-card-sub {
+	font-size: 0.8125rem;
+	color: var(--text-tertiary);
+}
+
+.music-row {
+	border-radius: var(--radius-md);
+}
+
+.music-row:hover {
+	background: rgb(255 255 255 / 0.05);
+}
+
+.music-bar {
+	padding: 0.75rem 1.25rem;
+	background: rgb(8 7 11 / 0.9);
+	border-top: 1px solid var(--line);
+}
+
+.music-play {
+	width: 2.5rem;
+	height: 2.5rem;
+	background: #ffffff;
+	color: #000000;
+	transition: transform 140ms ease;
+}
+
+.music-play:hover:not(:disabled) {
+	transform: scale(1.06);
+}
+
+.music-play:disabled {
+	opacity: 0.35;
+}
+
+.music-skip {
+	color: var(--text-tertiary);
+}
+
+.music-skip:hover:not(:disabled) {
+	color: var(--text-primary);
+}
+
+.music-progress-track {
+	background: rgb(255 255 255 / 0.15);
+}
+
+.music-progress-fill {
+	background: #ffffff;
+}
+
+.music-bar:hover .music-progress-fill {
+	background: #1ed760;
+}
+
+.music-bar-volume input[type='range'] {
+	accent-color: #ffffff;
+}

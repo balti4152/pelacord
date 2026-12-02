@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Avatar, Icon} from '@/components/primitives';
+import {Avatar} from '@/components/primitives';
 import {ProfilePopover, UserContextMenu, type UserLike, userFromMember} from '@/components/UserMenu';
 import {useStore} from '@/state/store';
 
@@ -26,7 +26,7 @@ export function MemberList(): JSX.Element {
 					group.members.length === 0 ? null : (
 						<div key={group.label}>
 							<div className="members-group-header">
-								{group.label} - {group.members.length}
+								{group.label} <span className="members-count">{group.members.length}</span>
 							</div>
 							{group.members.map((member) => (
 								<div
@@ -66,9 +66,6 @@ export function MemberList(): JSX.Element {
 						</div>
 					),
 				)}
-				<div style={{padding: '1rem 0.5rem 0', color: 'var(--text-tertiary)', fontSize: '0.75rem'}}>
-					<Icon name="members" size={14} />
-				</div>
 			</div>
 
 			{menu ? (

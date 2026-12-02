@@ -7,6 +7,9 @@ import {MusicView} from '@/components/MusicView';
 import {MoviesView} from '@/components/MoviesView';
 import {WorldView} from '@/components/world/WorldView';
 import {Onboarding} from '@/components/Onboarding';
+import {AppBackground} from '@/components/AppBackground';
+import {DEFAULT_BACKGROUND} from '@/lib/backgrounds';
+import {WindowControls} from '@/components/WindowControls';
 import {FloatingStream} from '@/components/FloatingStream';
 import {Icon} from '@/components/primitives';
 import {RemoteAudio} from '@/components/RemoteMedia';
@@ -234,11 +237,21 @@ export function App(): JSX.Element {
 		// Se registran una sola vez: el estado se lee del ref, no del render.
 	}, []);
 
-	if (accountGate === 'loading') return <div className="onboarding" />;
-	if (accountGate === 'account' || !hasChosenName()) return <Onboarding />;
+	const background = (
+		<AppBackground
+			background={state.settings.background ?? DEFAULT_BACKGROUND}
+			animated={state.settings.animatedBackground !== false}
+			// El Mundo 3D ya usa la placa de video: mientras está abierto el fondo no dibuja.
+			paused={worldOpen}
+		/>
+	);
+	if (accountGate === 'loading') return <>{background}<WindowControls /><div className="onboarding" /></>;
+	if (accountGate === 'account' || !hasChosenName()) return <>{background}<WindowControls /><Onboarding /></>;
 
 	return (
 		<>
+			<WindowControls />
+			<AppBackground background={state.settings.background ?? DEFAULT_BACKGROUND} animated={state.settings.animatedBackground !== false} paused={worldOpen} variant="app" />
 			<div className={`app-shell${isDesktop() ? ' is-desktop' : ''}${showMembers ? '' : ' is-members-hidden'}`}>
 				<ChannelSidebar
 					view={worldOpen ? 'world' : moviesOpen ? 'movies' : musicOpen ? 'music' : showStage ? 'call' : 'chat'}

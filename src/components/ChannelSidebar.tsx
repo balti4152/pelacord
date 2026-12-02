@@ -1,5 +1,4 @@
 import {useEffect, useMemo, useState} from 'react';
-import logo from '@/assets/logo.png';
 import {Film, Globe, ListMusic, Music, VolumeX} from 'lucide-react';
 import {ColorAvatar, Icon} from '@/components/primitives';
 import {useSpeakingIds} from '@/components/RemoteMedia';
@@ -266,10 +265,48 @@ export function ChannelSidebar({
 	return (
 		<div className="sidebar">
 			<div className="sidebar-header">
-				<img className="sidebar-logo" src={logo} alt="" />
 				<span className="sidebar-header-title">Pelacord</span>
 			</div>
 			<UpdateBanner />
+			{/* Las secciones del grupo arriba de todo, como navegación (antes eran botones grandes abajo). */}
+			<nav className="sidebar-nav" aria-label="Secciones">
+				{/* Música: la Jam del grupo. Las caritas de los que escuchan van DENTRO del botón. */}
+				<button type="button" className="music-button" aria-current={view === 'music' ? 'page' : undefined} onClick={onOpenMusic}>
+					<ListMusic size={18} />
+					<span>Música</span>
+					{musicActive && shownListeners.length > 0 ? (
+						<span className="music-button-avatars" title="Escuchando con vos">
+							{shownListeners.map((participant) => (
+								<ColorAvatar
+									key={participant.id}
+									name={participant.name}
+									color={participant.color}
+									url={participant.avatarUrl}
+									crop={participant.avatarCrop}
+									decoration={participant.decoration}
+									decorationColor={participant.decorationColor}
+									customDeco={participant.customDeco}
+									decoImage={participant.decoImage}
+									decoSize={participant.decoSize}
+									original={participant.original}
+									size={20}
+								/>
+							))}
+							{extraListeners > 0 ? <span className="music-button-more">+{extraListeners}</span> : null}
+						</span>
+					) : null}
+				</button>
+				{/* Pelaflix: el catálogo del grupo, estilo Netflix. */}
+				{/* Mundo 3D: salas, tu casa, la tienda, juegos de mesa y audio espacial. */}
+				<button type="button" className="world-button" aria-current={view === 'world' ? 'page' : undefined} onClick={onOpenWorld}>
+					<Globe size={18} />
+					<span>Mundo 3D</span>
+				</button>
+				<button type="button" className="movies-button" aria-current={view === 'movies' ? 'page' : undefined} onClick={onOpenMovies}>
+					<Film size={18} />
+					<span>Pelaflix</span>
+				</button>
+			</nav>
 			<div className="sidebar-scroll">
 				{categories.map((category, index) => (
 					<div className="channel-category" key={category} style={index === 0 ? {marginTop: 0} : undefined}>
@@ -358,42 +395,6 @@ export function ChannelSidebar({
 					</div>
 				))}
 			</div>
-			{/* Música: la Jam del grupo. Las caritas de los que escuchan van DENTRO del botón. */}
-			<button type="button" className="music-button" aria-current={view === 'music' ? 'page' : undefined} onClick={onOpenMusic}>
-				<ListMusic size={18} />
-				<span>Música</span>
-				{musicActive && shownListeners.length > 0 ? (
-					<span className="music-button-avatars" title="Escuchando con vos">
-						{shownListeners.map((participant) => (
-							<ColorAvatar
-								key={participant.id}
-								name={participant.name}
-								color={participant.color}
-								url={participant.avatarUrl}
-								crop={participant.avatarCrop}
-								decoration={participant.decoration}
-								decorationColor={participant.decorationColor}
-								customDeco={participant.customDeco}
-								decoImage={participant.decoImage}
-								decoSize={participant.decoSize}
-								original={participant.original}
-								size={20}
-							/>
-						))}
-						{extraListeners > 0 ? <span className="music-button-more">+{extraListeners}</span> : null}
-					</span>
-				) : null}
-			</button>
-			{/* Pelaflix: el catálogo del grupo, estilo Netflix. */}
-			{/* Mundo 3D: salas, tu casa, la tienda, juegos de mesa y audio espacial. */}
-			<button type="button" className="world-button" aria-current={view === 'world' ? 'page' : undefined} onClick={onOpenWorld}>
-				<Globe size={18} />
-				<span>Mundo 3D</span>
-			</button>
-			<button type="button" className="movies-button" aria-current={view === 'movies' ? 'page' : undefined} onClick={onOpenMovies}>
-				<Film size={18} />
-				<span>Pelaflix</span>
-			</button>
 			<VoicePanel onOpenVoice={onOpenVoice} />
 			<UserPanel onOpenSettings={onOpenSettings} />
 			{menu ? (

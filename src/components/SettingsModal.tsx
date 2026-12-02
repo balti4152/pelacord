@@ -5,6 +5,8 @@ import {Avatar, ColorAvatar, Icon} from '@/components/primitives';
 import {useLocalStream, useMediaDevices, useOutputVolume} from '@/components/RemoteMedia';
 import {type Account, getDesktopTransport, type NetworkInfo} from '@/lib/desktop';
 import {forgetAccount} from '@/lib/identity';
+import {THEME_LIST, themeDef} from '@/lib/themes';
+import {BACKGROUND_KINDS, DEFAULT_BACKGROUND, type BackgroundSettings} from '@/lib/backgrounds';
 import {fileToDataUrl} from '@/lib/image';
 import {playSound, setOutputVolume} from '@/lib/sounds';
 import {checkUpdates, installUpdate, useUpdater} from '@/lib/updater';
@@ -51,10 +53,6 @@ const PROFILE_EFFECTS: Array<{id: ProfileEffect; label: string}> = [
 	{id: 'sparkle', label: 'Destellos'},
 ];
 
-const THEMES: Array<{id: ThemeName; label: string}> = [	{id: 'dark', label: 'Oscuro'},
-	{id: 'light', label: 'Claro'},
-	{id: 'coal', label: 'Carbón (AMOLED)'},
-];
 
 const PRESENCES: Presence[] = ['online', 'idle', 'dnd', 'offline'];
 
@@ -286,7 +284,11 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 								fontScale={state.settings.fontScale}
 								messageDisplay={state.settings.messageDisplay}
 								showMembers={state.settings.showMembers}
-								onTheme={(v) => updateSettings({theme: v})}
+								onTheme={(v) => updateSettings({theme: v, background: {...(state.settings.background ?? DEFAULT_BACKGROUND), color: themeDef(v).bgColor}})}
+								background={state.settings.background ?? DEFAULT_BACKGROUND}
+								onBackground={(v) => updateSettings({background: v})}
+								animatedBackground={state.settings.animatedBackground !== false}
+								onAnimatedBackground={(v) => updateSettings({animatedBackground: v})}
 								onFontScale={(v) => updateSettings({fontScale: v})}
 								onMessageDisplay={(v) => updateSettings({messageDisplay: v})}
 								onShowMembers={(v) => updateSettings({showMembers: v})}
@@ -547,6 +549,10 @@ function AppearanceTab(props: {
 	notifications: boolean;
 	volume: number;
 	onTheme: (v: ThemeName) => void;
+	animatedBackground: boolean;
+	onAnimatedBackground: (v: boolean) => void;
+	background: BackgroundSettings;
+	onBackground: (v: BackgroundSettings) => void;
 	onFontScale: (v: number) => void;
 	onMessageDisplay: (v: 'cozy' | 'compact') => void;
 	onShowMembers: (v: boolean) => void;
@@ -606,17 +612,61 @@ function AppearanceTab(props: {
 			</div>
 			<div className="settings-section">
 				<span className="settings-label">Tema</span>
-				<div className="input-row">
-					{THEMES.map((theme) => (
+				<div className="theme-grid" role="radiogroup" aria-label="Tema">
+					{THEME_LIST.map((theme) => (
 						<button
 							key={theme.id}
 							type="button"
-							className={`button ${props.theme === theme.id ? 'primary' : 'secondary'}`}
+							role="radio"
+							aria-checked={props.theme === theme.id}
+							className={`theme-card${props.theme === theme.id ? ' is-active' : ''}`}
+							style={{'--swatch-a': theme.swatches[0], '--swatch-b': theme.swatches[1], '--swatch-c': theme.swatches[2]} as CSSProperties}
 							onClick={() => props.onTheme(theme.id)}>
-							{theme.label}
+							<span className="theme-card-preview" aria-hidden="true" />
+							<span className="theme-card-dots" aria-hidden="true">
+								{theme.swatches.map((color) => <span key={color} style={{background: color}} />)}
+							</span>
+							<span className="theme-card-name">{theme.label}</span>
+							<span className="theme-card-desc">{theme.description}</span>
 						</button>
 					))}
 				</div>
+			</div>
+			<div className="settings-section">
+				<span className="settings-label">Fondo</span>
+				<div className="bg-kind-grid" role="radiogroup" aria-label="Fondo">
+					{BACKGROUND_KINDS.map((kind) => (
+						<button
+							key={kind.id}
+							type="button"
+							role="radio"
+							aria-checked={props.background.kind === kind.id}
+							className={`bg-kind${props.background.kind === kind.id ? ' is-active' : ''}`}
+							onClick={() => props.onBackground({...props.background, kind: kind.id})}>
+							<span className="bg-kind-name">{kind.label}</span>
+							<span className="bg-kind-desc">{kind.description}</span>
+						</button>
+					))}
+				</div>
+				<div className="bg-controls">
+					<label className="bg-control">
+						<span>Color</span>
+						<input type="color" value={props.background.color} onChange={(event) => props.onBackground({...props.background, color: event.target.value})} />
+					</label>
+					<label className="bg-control is-wide">
+						<span>Velocidad {props.background.speed.toFixed(1)}x</span>
+						<input type="range" min={0.2} max={2} step={0.1} value={props.background.speed} onChange={(event) => props.onBackground({...props.background, speed: Number(event.target.value)})} />
+					</label>
+				</div>
+				<label className="settings-toggle">
+					<input type="checkbox" checked={props.background.mouse} onChange={(event) => props.onBackground({...props.background, mouse: event.target.checked})} />
+					<span>Reacciona al mouse</span>
+				</label>
+				<label className="settings-toggle">
+					<input type="checkbox" checked={props.animatedBackground} onChange={(event) => props.onAnimatedBackground(event.target.checked)} />
+					<span>Fondo animado</span>
+				</label>
+				<p className="settings-hint">Si la PC anda lenta, apagalo: queda una luz quieta del color elegido, que no gasta nada.</p>
 			</div>
 			<div className="settings-section">
 				<label className="settings-label" htmlFor="font-scale">

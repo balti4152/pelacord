@@ -17,11 +17,25 @@ const PRESETS = [
 	{label: 'Alta definición', width: 2560, height: 1440, frameRate: 60, maxBitrate: 28_000_000},
 ];
 
+/** Una miniatura vacía (ventanas minimizadas) llega como "data:image/png;base64," sin datos. */
+function hasImage(url: string | undefined): boolean {
+	return Boolean(url && url.length > 40);
+}
+
 function SourcePreview({source}: {source: DesktopSource}): JSX.Element {
+	const [broken, setBroken] = useState(false);
+	if (hasImage(source.thumbnail) && !broken) {
+		return (
+			<span className="share-preview">
+				<img src={source.thumbnail} alt="" draggable={false} onError={() => setBroken(true)} />
+			</span>
+		);
+	}
+	// Sin vista previa: el ícono de la aplicación en grande (antes se veía una imagen rota).
 	return (
-		<span className="share-preview">
-			{source.thumbnail ? <img src={source.thumbnail} alt="" draggable={false} /> :
-				source.kind === 'window' ? <AppWindow size={25} /> : <Monitor size={25} />}
+		<span className="share-preview is-empty">
+			{hasImage(source.appIcon) ? <img className="share-preview-icon" src={source.appIcon} alt="" draggable={false} /> :
+				source.kind === 'window' ? <AppWindow size={28} /> : <Monitor size={28} />}
 		</span>
 	);
 }
@@ -193,7 +207,7 @@ export function ScreenSharePicker({channelName, onPick, onCancel}: {
 										<button className="share-source" type="button" key={source.id} title={source.name} aria-pressed={selected === source.id} onClick={() => pick(source)}>
 										<SourcePreview source={source} />
 										<span className="share-source-name">
-											{source.appIcon && <img src={source.appIcon} alt="" />}
+											{hasImage(source.appIcon) && <img src={source.appIcon} alt="" />}
 											<span>{source.name}</span>
 										</span>
 										{selected === source.id && <span className="share-source-check"><Check size={15} /></span>}

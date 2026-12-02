@@ -174,6 +174,9 @@ interface DesktopTransport {
 	setBadge(payload: {dataUrl?: string; description?: string}): void;
 	/** Colores de la barra de título (para que siga el tema). */
 	setTitleBar(payload: {color: string; symbolColor: string}): void;
+	windowControl?(action: 'minimize' | 'maximize' | 'close'): void;
+	isMaximized?(): Promise<boolean>;
+	onWindowState?(callback: (state: {maximized: boolean}) => void): () => void;
 	onNotificationClick(callback: (message: {channelId?: string}) => void): () => void;
 	checkUpdate(): Promise<{ok: boolean; error?: string}>;
 	installUpdate(): Promise<boolean>;

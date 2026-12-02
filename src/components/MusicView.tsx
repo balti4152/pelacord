@@ -283,6 +283,9 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 														) : (
 															<SiSpotify size={34} color="#ffffff" />
 														)}
+														<span className="music-card-play" aria-hidden="true">
+															<Play size={18} fill="currentColor" />
+														</span>
 													</span>
 													<span className="music-card-name" title={playlist.name}>
 														{playlist.name}

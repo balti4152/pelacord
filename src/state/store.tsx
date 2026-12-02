@@ -15,6 +15,8 @@ import {setMusicOutput} from '@/lib/musicPlayer';
 import {useMusicJam} from '@/state/useMusicJam';
 import {migrateProfileAssets} from '@/lib/profileAssets';
 import {getIdentity, saveIdentity} from '@/lib/identity';
+import {DEFAULT_THEME, normalizeTheme, themeDef} from '@/lib/themes';
+import {DEFAULT_BACKGROUND, normalizeBackground} from '@/lib/backgrounds';
 import {DEFAULT_HOTKEYS} from '@/lib/hotkeys';
 import {setTaskbarBadge, showNotification, subscribeNotificationClick, avatarIconDataUrl} from '@/lib/notifications';
 import {
@@ -46,11 +48,9 @@ const STORAGE_KEY = 'pelacord.state.v4';
 const CUSTOM_CSS_ID = 'pelacord-custom-css';
 
 /** Colores de la barra de título de Windows, por tema. */
-const TITLEBAR_COLORS: Record<ThemeName, {color: string; symbolColor: string}> = {
-	dark: {color: '#1a181e', symbolColor: '#b1acbb'},
-	light: {color: '#ffffff', symbolColor: '#4e5058'},
-	coal: {color: '#0b0912', symbolColor: '#b1acbb'},
-};
+function titlebarColors(theme: ThemeName): {color: string; symbolColor: string} {
+	return {color: themeDef(theme).titlebar, symbolColor: '#c9c3d6'};
+}
 
 export function uid(): string {
 	if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -166,7 +166,9 @@ function seedState(): AppState {
 		messages: remote ? {} : demoMessages,
 		activeChannelId: 'ch-general',
 		settings: {
-			theme: 'dark',
+			theme: DEFAULT_THEME,
+			animatedBackground: true,
+			background: DEFAULT_BACKGROUND,
 			messageDisplay: 'cozy',
 			fontScale: 1,
 			customCss: '',
@@ -365,6 +367,9 @@ function loadState(): AppState {
 		// La identidad manda (viene de la cuenta): si entraste con una cuenta en este equipo, el perfil
 		// guardado tenía el id viejo y la app se presentaba con ese (el servidor la rechazaba).
 		const identity = getIdentity();
+		// El nombre también: al crear la cuenta, el usuario elegido reemplaza al "user-1234" del perfil
+		// guardado (la identidad siempre refleja el nombre del perfil, así que no pisa uno propio).
+		if (parsed.me && parsed.me.id === identity.id && parsed.me.name !== identity.name) parsed.me = {...parsed.me, name: identity.name};
 		if (parsed.me && parsed.me.id !== identity.id) {
 			const oldId = parsed.me.id;
 			parsed.me = {...parsed.me, id: identity.id, name: identity.name, avatarColor: identity.color};
@@ -375,6 +380,9 @@ function loadState(): AppState {
 		// Una app recién abierta no está en ninguna llamada.
 		parsed.voice = {channelId: null, muted: false, deafened: false, mutedBeforeDeafen: false, video: false, sharing: false, stageOpen: false, joinedAt: null};
 		parsed.voiceMembers = {};
+		parsed.settings.theme = normalizeTheme(parsed.settings.theme);
+		if (typeof parsed.settings.animatedBackground !== 'boolean') parsed.settings.animatedBackground = true;
+		parsed.settings.background = normalizeBackground(parsed.settings.background, themeDef(parsed.settings.theme).bgColor);
 		if (typeof parsed.settings.inputDeviceId !== 'string') parsed.settings.inputDeviceId = 'default';
 		if (typeof parsed.settings.outputDeviceId !== 'string') parsed.settings.outputDeviceId = 'default';
 		if (typeof parsed.settings.cosmeticAnimations !== 'boolean') parsed.settings.cosmeticAnimations = true;
@@ -472,8 +480,8 @@ const appliedEffects: {theme?: ThemeName; cssVariables: string[]; customCss?: st
 function applyEffects(settings: Settings): void {
 	if (typeof document === 'undefined') return;
 	const body = document.body;
-	const themes: ThemeName[] = ['dark', 'light', 'coal'];
-	for (const theme of themes) body.classList.toggle(`theme-${theme}`, settings.theme === theme);
+	// El tema elige los tokens de color (styles/redesign.css) y el fondo animado (AppBackground).
+	document.documentElement.dataset.theme = settings.theme;
 	body.style.fontSize = `${16 * settings.fontScale}px`;
 	// Accesibilidad/rendimiento: apaga las animaciones de los cosméticos.
 	body.classList.toggle('no-cosmetic-anim', !settings.cosmeticAnimations);
@@ -490,7 +498,7 @@ function applyEffects(settings: Settings): void {
 	// La barra de título (botones de la ventana) sigue el tema elegido.
 	if (appliedEffects.theme !== settings.theme) {
 		appliedEffects.theme = settings.theme;
-		getDesktopTransport()?.setTitleBar(TITLEBAR_COLORS[settings.theme] ?? TITLEBAR_COLORS.dark);
+		getDesktopTransport()?.setTitleBar(titlebarColors(settings.theme));
 	}
 
 	if (appliedEffects.customCss !== settings.customCss) {

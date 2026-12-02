@@ -1,4 +1,5 @@
-export type ThemeName = 'dark' | 'light' | 'coal';
+import type {BackgroundSettings} from '@/lib/backgrounds';
+export type ThemeName = 'dusk' | 'nebula' | 'rays' | 'ocean' | 'aurora' | 'dune' | 'silk';
 
 /** Efecto decorativo del perfil (alrededor del avatar). */
 export type ProfileEffect = 'none' | 'glow' | 'neon' | 'fire' | 'aurora' | 'sparkle';
@@ -157,6 +158,10 @@ export interface AvatarCrop {
 
 export interface Settings {
 	theme: ThemeName;
+	/** Fondo animado de React Bits detrás de la app (apagado: sólo el degradé, no gasta nada). */
+	animatedBackground?: boolean;
+	/** Qué fondo, de qué color, a qué velocidad y si reacciona al mouse. */
+	background?: BackgroundSettings;
 	messageDisplay: MessageDisplay;
 	fontScale: number;
 	customCss: string;

@@ -1,0 +1,747 @@
+/*
+ * Pelaflix, armado como Netflix: fondo casi negro, portada a todo lo ancho que va rotando, filas
+ * que se deslizan con flechas, el top 10 con números gigantes y un detalle grande.
+ * Todo con prefijo .pf- para no chocar con los estilos viejos de .movies-*.
+ */
+
+.movies-view.pf {
+	--pf-bg: #0e0e10;
+	--pf-red: #e50914;
+	--pf-pad: clamp(1.25rem, 3.5vw, 3rem);
+	position: relative;
+	display: block;
+	overflow-y: auto;
+	overflow-x: hidden;
+	background-color: var(--pf-bg) !important;
+	color: #ffffff;
+	scrollbar-width: thin;
+}
+
+/* ---------------------------------------------------------------- barra --- */
+
+.pf-nav {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 1.75rem;
+	height: 4rem;
+	padding: 0 var(--pf-pad);
+	/* Arriba a la derecha van los botones de la ventana. */
+	padding-right: calc(var(--window-controls-width, 8.75rem) + 0.5rem);
+	margin-bottom: -4rem;
+	background: linear-gradient(180deg, rgb(0 0 0 / 0.75), transparent);
+	transition: background-color 300ms ease;
+	-webkit-app-region: drag;
+}
+
+.pf-nav.is-solid {
+	background-color: var(--pf-bg);
+}
+
+.pf-nav button,
+.pf-nav input {
+	-webkit-app-region: no-drag;
+}
+
+.pf-brand {
+	font-size: 1.6rem;
+	font-weight: 900;
+	letter-spacing: -0.02em;
+	color: var(--pf-red);
+	text-shadow: 0 2px 12px rgb(0 0 0 / 0.5);
+	user-select: none;
+}
+
+.pf-links {
+	display: flex;
+	align-items: center;
+	gap: 1.25rem;
+	flex: 1;
+}
+
+.pf-links button {
+	font-size: 0.875rem;
+	color: rgb(255 255 255 / 0.75);
+	transition: color 160ms ease;
+}
+
+.pf-links button:hover,
+.pf-links button.is-active {
+	color: #ffffff;
+}
+
+.pf-links button.is-active {
+	font-weight: 600;
+}
+
+.pf-live-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	padding: 0.2rem 0.6rem;
+	border-radius: 999px;
+	background: rgb(229 9 20 / 0.18);
+	color: #ff6b72;
+	font-size: 0.75rem;
+	font-weight: 600;
+}
+
+.pf-live-dot {
+	width: 0.45rem;
+	height: 0.45rem;
+	border-radius: 999px;
+	background: var(--pf-red);
+	box-shadow: 0 0 0 0 rgb(229 9 20 / 0.6);
+	animation: pf-pulse 1.8s ease-out infinite;
+}
+
+@keyframes pf-pulse {
+	70% {
+		box-shadow: 0 0 0 0.45rem rgb(229 9 20 / 0);
+	}
+	100% {
+		box-shadow: 0 0 0 0 rgb(229 9 20 / 0);
+	}
+}
+
+.pf-icon {
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	height: 2.25rem;
+	border-radius: 999px;
+	color: #ffffff;
+	transition: background-color 160ms ease;
+}
+
+.pf-icon:hover {
+	background: rgb(255 255 255 / 0.1);
+}
+
+.pf-search {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	height: 2.25rem;
+	border: 1px solid transparent;
+	transition: border-color 200ms ease, background-color 200ms ease;
+}
+
+.pf-search input {
+	width: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: #ffffff;
+	font-size: 0.875rem;
+	transition: width 260ms ease, padding 260ms ease;
+}
+
+.pf-search.is-open {
+	border-color: rgb(255 255 255 / 0.7);
+	background: rgb(0 0 0 / 0.75);
+	padding-right: 0.5rem;
+}
+
+.pf-search.is-open input {
+	width: 14rem;
+	padding: 0 0.25rem;
+}
+
+/* --------------------------------------------------------------- portada --- */
+
+.pf-hero {
+	position: relative;
+	height: min(78vh, 46rem);
+	min-height: 26rem;
+	overflow: hidden;
+	animation: pf-fade 700ms ease;
+}
+
+@keyframes pf-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+.pf-hero-art {
+	position: absolute;
+	inset: 0;
+	background-size: cover;
+	background-position: center 20%;
+	transform: scale(1.04);
+	animation: pf-drift 18s ease-out forwards;
+}
+
+@keyframes pf-drift {
+	to {
+		transform: scale(1);
+	}
+}
+
+.pf-hero-shade {
+	position: absolute;
+	inset: 0;
+	background:
+		linear-gradient(90deg, rgb(14 14 16 / 0.92) 0%, rgb(14 14 16 / 0.55) 35%, transparent 65%),
+		linear-gradient(0deg, var(--pf-bg) 0%, rgb(14 14 16 / 0.6) 18%, transparent 45%);
+}
+
+.pf-hero-info {
+	position: absolute;
+	left: var(--pf-pad);
+	bottom: 22%;
+	width: min(36rem, 60%);
+	display: flex;
+	flex-direction: column;
+	gap: 0.875rem;
+}
+
+.pf-hero-title {
+	font-size: clamp(2.25rem, 5vw, 4rem);
+	font-weight: 800;
+	line-height: 0.98;
+	letter-spacing: -0.035em;
+	text-shadow: 0 4px 24px rgb(0 0 0 / 0.5);
+}
+
+.pf-hero-overview {
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	font-size: 1rem;
+	line-height: 1.45;
+	color: rgb(255 255 255 / 0.88);
+	text-shadow: 0 2px 8px rgb(0 0 0 / 0.6);
+}
+
+.pf-hero-dots {
+	position: absolute;
+	right: var(--pf-pad);
+	bottom: 22%;
+	display: flex;
+	gap: 0.375rem;
+}
+
+.pf-hero-dots button {
+	width: 1.5rem;
+	height: 0.2rem;
+	border-radius: 999px;
+	background: rgb(255 255 255 / 0.3);
+	transition: background-color 200ms ease, width 200ms ease;
+}
+
+.pf-hero-dots button.is-active {
+	width: 2.25rem;
+	background: #ffffff;
+}
+
+.pf-hero-empty {
+	height: 8rem;
+}
+
+/* ------------------------------------------------------------- metadatos --- */
+
+.pf-meta {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	font-size: 0.875rem;
+	color: rgb(255 255 255 / 0.75);
+}
+
+.pf-meta-score {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	color: #46d369;
+	font-weight: 700;
+}
+
+.pf-meta-badge {
+	padding: 0 0.4rem;
+	border: 1px solid rgb(255 255 255 / 0.4);
+	border-radius: 0.2rem;
+	font-size: 0.75rem;
+	line-height: 1.3rem;
+}
+
+/* --------------------------------------------------------------- botones --- */
+
+.pf-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.625rem;
+	margin-top: 0.25rem;
+}
+
+.pf-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.6rem;
+	height: 2.75rem;
+	padding: 0 1.5rem 0 1.25rem;
+	border-radius: 0.3rem;
+	font-size: 1rem;
+	font-weight: 700;
+	transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.pf-btn:active {
+	transform: scale(0.98);
+}
+
+.pf-btn.is-play {
+	background: #ffffff;
+	color: #000000;
+}
+
+.pf-btn.is-play:hover {
+	background: rgb(255 255 255 / 0.78);
+}
+
+.pf-btn.is-more {
+	background: rgb(109 109 110 / 0.7);
+	color: #ffffff;
+}
+
+.pf-btn.is-more:hover {
+	background: rgb(109 109 110 / 0.45);
+}
+
+.pf-btn.is-small {
+	height: 1.9rem;
+	padding: 0 0.85rem;
+	font-size: 0.8125rem;
+	background: #ffffff;
+	color: #000000;
+}
+
+/* ----------------------------------------------------------------- filas --- */
+
+.pf-rows {
+	position: relative;
+	z-index: 2;
+	display: flex;
+	flex-direction: column;
+	gap: 2.25rem;
+	margin-top: -6rem;
+	padding-bottom: 2rem;
+}
+
+.pf-row-title {
+	padding: 0 var(--pf-pad);
+	margin-bottom: 0.625rem;
+	font-size: 1.25rem;
+	font-weight: 700;
+	letter-spacing: -0.01em;
+}
+
+.pf-row-frame {
+	position: relative;
+}
+
+.pf-row-track {
+	display: flex;
+	gap: 0.5rem;
+	padding: 0.75rem var(--pf-pad) 1.25rem;
+	margin: -0.75rem 0 -1.25rem;
+	overflow-x: auto;
+	overflow-y: visible;
+	scroll-padding: 0 var(--pf-pad);
+	scrollbar-width: none;
+}
+
+.pf-row-track::-webkit-scrollbar {
+	display: none;
+}
+
+.pf-row-arrow {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	z-index: 5;
+	width: calc(var(--pf-pad) - 0.25rem);
+	display: grid;
+	place-items: center;
+	color: #ffffff;
+	background: rgb(14 14 16 / 0.6);
+	opacity: 0;
+	transition: opacity 200ms ease, background-color 200ms ease;
+}
+
+.pf-row-arrow.is-left {
+	left: 0;
+}
+
+.pf-row-arrow.is-right {
+	right: 0;
+}
+
+.pf-row-frame:hover .pf-row-arrow {
+	opacity: 1;
+}
+
+.pf-row-arrow:hover {
+	background: rgb(14 14 16 / 0.85);
+}
+
+/* Tarjeta ancha (16:9) que crece al pasar el mouse. */
+.pf-card {
+	position: relative;
+	flex: 0 0 auto;
+	width: clamp(11rem, 14.5vw, 15rem);
+	text-align: left;
+	border-radius: 0.375rem;
+	transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	transform-origin: center;
+}
+
+.pf-card:hover {
+	z-index: 3;
+	transform: scale(1.08);
+}
+
+.pf-card-art {
+	position: relative;
+	display: block;
+	aspect-ratio: 16 / 9;
+	border-radius: 0.375rem;
+	overflow: hidden;
+	background: #232326;
+}
+
+.pf-card-art img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.pf-card-shade {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(0deg, rgb(0 0 0 / 0.85) 0%, transparent 55%);
+}
+
+.pf-card-title {
+	position: absolute;
+	left: 0.625rem;
+	right: 0.625rem;
+	bottom: 0.5rem;
+	font-size: 0.9375rem;
+	font-weight: 700;
+	line-height: 1.15;
+	text-shadow: 0 1px 4px rgb(0 0 0 / 0.8);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.pf-card-info {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 100%;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.5rem 0.625rem;
+	border-radius: 0 0 0.375rem 0.375rem;
+	background: #1c1c1f;
+	box-shadow: 0 14px 30px rgb(0 0 0 / 0.6);
+	opacity: 0;
+	transform: translateY(-0.5rem);
+	pointer-events: none;
+	transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.pf-card:hover .pf-card-info {
+	opacity: 1;
+	transform: none;
+}
+
+.pf-card:hover .pf-card-art {
+	border-radius: 0.375rem 0.375rem 0 0;
+}
+
+.pf-card-play {
+	display: grid;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	border-radius: 999px;
+	background: #ffffff;
+	color: #000000;
+}
+
+.pf-card-meta {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-size: 0.75rem;
+	color: rgb(255 255 255 / 0.75);
+}
+
+/* Top 10: número gigante con borde y el póster pegado. */
+.pf-top {
+	position: relative;
+	flex: 0 0 auto;
+	display: flex;
+	align-items: flex-end;
+	width: clamp(11rem, 15vw, 14rem);
+	height: clamp(9rem, 12vw, 11.5rem);
+	transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.pf-top:hover {
+	transform: scale(1.05);
+}
+
+.pf-top-number {
+	flex: 0 0 52%;
+	font-size: clamp(7rem, 10vw, 10rem);
+	font-weight: 900;
+	line-height: 0.78;
+	letter-spacing: -0.08em;
+	text-align: right;
+	color: var(--pf-bg);
+	-webkit-text-stroke: 3px rgb(255 255 255 / 0.55);
+	margin-right: -0.75rem;
+	user-select: none;
+}
+
+.pf-top img {
+	position: relative;
+	height: 100%;
+	aspect-ratio: 2 / 3;
+	object-fit: cover;
+	border-radius: 0.3rem;
+	box-shadow: -8px 0 16px rgb(0 0 0 / 0.5);
+}
+
+/* Salas en vivo */
+.pf-room {
+	flex: 0 0 auto;
+	display: flex;
+	width: 22rem;
+	height: 8.5rem;
+	border-radius: 0.5rem;
+	overflow: hidden;
+	background: #1a1a1d;
+	border: 1px solid rgb(255 255 255 / 0.06);
+}
+
+.pf-room.is-watching {
+	border-color: rgb(229 9 20 / 0.7);
+}
+
+.pf-room-art {
+	position: relative;
+	flex: 0 0 5.75rem;
+	background: #232326;
+}
+
+.pf-room-art img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.pf-room-live {
+	position: absolute;
+	left: 0.375rem;
+	top: 0.375rem;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	padding: 0.1rem 0.4rem;
+	border-radius: 0.2rem;
+	background: rgb(0 0 0 / 0.75);
+	font-size: 0.6875rem;
+	font-weight: 700;
+}
+
+.pf-room-body {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	padding: 0.75rem 0.875rem;
+}
+
+.pf-room-title {
+	font-weight: 700;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.pf-room-host {
+	font-size: 0.8125rem;
+	color: rgb(255 255 255 / 0.6);
+}
+
+.pf-room-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-top: auto;
+}
+
+.pf-room-viewers {
+	display: flex;
+	align-items: center;
+	gap: 0.2rem;
+}
+
+.pf-room-count {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.2rem;
+	margin-left: 0.3rem;
+	font-size: 0.75rem;
+	color: rgb(255 255 255 / 0.7);
+}
+
+/* ------------------------------------------------------------ resultados --- */
+
+.pf-results {
+	padding: 5.5rem 0 1rem;
+}
+
+.pf-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+	gap: 2.5rem 0.5rem;
+	padding: 0 var(--pf-pad);
+}
+
+.pf-grid .pf-card {
+	width: auto;
+}
+
+.pf-hint {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 6rem var(--pf-pad) 0;
+	color: rgb(255 255 255 / 0.6);
+}
+
+.pf-hint.is-error {
+	color: #ff6b72;
+}
+
+.pf-credit {
+	padding: 1rem var(--pf-pad) 2rem;
+	font-size: 0.75rem;
+	color: rgb(255 255 255 / 0.35);
+}
+
+/* --------------------------------------------------------------- detalle --- */
+
+.pf-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 1500;
+	display: flex;
+	justify-content: center;
+	align-items: flex-start;
+	padding: 3rem 1rem;
+	overflow-y: auto;
+	background: rgb(0 0 0 / 0.7);
+	animation: pf-fade 200ms ease;
+}
+
+.pf-modal-card {
+	width: min(53rem, 100%);
+	border-radius: 0.5rem;
+	overflow: hidden;
+	background: #181818;
+	box-shadow: 0 30px 80px rgb(0 0 0 / 0.75);
+	animation: pf-rise 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes pf-rise {
+	from {
+		opacity: 0;
+		transform: translateY(1.5rem) scale(0.97);
+	}
+}
+
+.pf-modal-art {
+	position: relative;
+	aspect-ratio: 16 / 8;
+	background: #232326 center / cover no-repeat;
+}
+
+.pf-modal-shade {
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(0deg, #181818 0%, rgb(24 24 24 / 0.5) 30%, transparent 60%);
+}
+
+.pf-modal-close {
+	position: absolute;
+	top: 1rem;
+	right: 1rem;
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	height: 2.25rem;
+	border-radius: 999px;
+	background: #181818;
+	color: #ffffff;
+}
+
+.pf-modal-head {
+	position: absolute;
+	left: 3rem;
+	right: 3rem;
+	bottom: 2rem;
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+.pf-modal-head h2 {
+	font-size: clamp(1.75rem, 3.5vw, 2.75rem);
+	font-weight: 800;
+	line-height: 1;
+	letter-spacing: -0.03em;
+	text-shadow: 0 4px 20px rgb(0 0 0 / 0.6);
+}
+
+.pf-modal-body {
+	display: grid;
+	grid-template-columns: 2fr 1fr;
+	gap: 2rem;
+	padding: 0.5rem 3rem 2.5rem;
+}
+
+.pf-modal-overview {
+	margin-top: 1rem;
+	font-size: 0.9375rem;
+	line-height: 1.55;
+	color: rgb(255 255 255 / 0.9);
+}
+
+.pf-modal-side {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	font-size: 0.875rem;
+	line-height: 1.45;
+	color: rgb(255 255 255 / 0.85);
+}
+
+.pf-modal-side span {
+	color: rgb(255 255 255 / 0.5);
+}

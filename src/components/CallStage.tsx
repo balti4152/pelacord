@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState} from 'react';
-import {RefreshCw} from 'lucide-react';
+import {type CSSProperties, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {RefreshCw, ScreenShareOff} from 'lucide-react';
 import {ColorAvatar, Icon, IconButton} from '@/components/primitives';
 import {
 	useLocalScreen,
@@ -170,6 +170,45 @@ function VolumeMenu({presenter}: {presenter: {id: string; name: string} | null})
 	);
 }
 
+
+
+const TILE_GAP = 12;
+const TILE_ASPECT = 16 / 9;
+
+/**
+ * Tamaño de cada tarjeta de la llamada para que TODAS entren en el espacio, sin pisarse.
+ * Prueba cada cantidad de columnas y se queda con la que deja las tarjetas más grandes.
+ * (Antes las filas dependían del aspect-ratio de cada tarjeta y, con 4 o más, se encimaban.)
+ */
+export function fitTiles(width: number, height: number, count: number): {width: number; height: number} {
+	if (count <= 0 || width <= 0 || height <= 0) return {width: 0, height: 0};
+	let best = 0;
+	for (let columns = 1; columns <= count; columns++) {
+		const rows = Math.ceil(count / columns);
+		const byWidth = (width - (columns - 1) * TILE_GAP) / columns;
+		const byHeight = ((height - (rows - 1) * TILE_GAP) / rows) * TILE_ASPECT;
+		best = Math.max(best, Math.min(byWidth, byHeight));
+	}
+	const tileWidth = Math.floor(Math.max(120, best));
+	return {width: tileWidth, height: Math.floor(tileWidth / TILE_ASPECT)};
+}
+
+function useTileSize(element: HTMLDivElement | null, count: number): {width: number; height: number} {
+	const [size, setSize] = useState({width: 0, height: 0});
+	useLayoutEffect(() => {
+		if (!element) return;
+		const measure = () => {
+			const next = fitTiles(element.clientWidth, element.clientHeight, count);
+			setSize((prev) => (prev.width === next.width && prev.height === next.height ? prev : next));
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+		// La grilla aparece y desaparece al ampliar a alguien: `element` cambia y se vuelve a medir.
+	}, [element, count]);
+	return size;
+}
 export function CallStage(): JSX.Element | null {
 	const {state, dispatch, sendPeerCommand} = useStore();
 	const {voice} = state;
@@ -183,6 +222,7 @@ export function CallStage(): JSX.Element | null {
 	const [hideStrip, setHideStrip] = useState(false);
 	const [showVolume, setShowVolume] = useState(false);
 	const stageRef = useRef<HTMLDivElement>(null);
+	const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
 
 	// Cuando alguien EMPIEZA a transmitir y no estás mirando nada en grande, su pantalla pasa al
 	// frente sola (antes había que encontrar su cuadrito y hacerle click).
@@ -260,7 +300,7 @@ export function CallStage(): JSX.Element | null {
 		else void element.requestFullscreen();
 	}
 
-	const columnCount = roster.length <= 1 ? 1 : roster.length <= 4 ? 2 : roster.length <= 9 ? 3 : 4;
+	const tile = useTileSize(gridEl, roster.length);
 
 	return (
 		<main className="call-stage" data-flx="call-stage" ref={stageRef}>
@@ -342,7 +382,7 @@ export function CallStage(): JSX.Element | null {
 						)}
 					</div>
 				) : (
-					<div className="call-grid" style={{gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`}}>
+					<div className="call-grid" ref={setGridEl} style={{'--tile-w': `${tile.width}px`, '--tile-h': `${tile.height}px`} as CSSProperties}>
 						{roster.map((participant) => (
 							<ParticipantCard
 								key={participant.id}
@@ -368,17 +408,27 @@ export function CallStage(): JSX.Element | null {
 					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'muted'})}>
 					<Icon name={voice.muted ? 'micOff' : 'mic'} size={22} />
 				</button>
-				<button
-					type="button"
-					className={`call-control${voice.sharing ? ' is-active' : ''}`}
-					title={voice.sharing ? 'Dejar de compartir' : 'Compartir pantalla'}
-					onClick={() => {
-						// Desde la interfaz sí se elige: se abre el selector con pantallas, ventanas y calidad.
-						if (voice.sharing) dispatch({type: 'toggleVoiceFlag', flag: 'sharing'});
-						else openSharePicker();
-					}}>
-					<Icon name="screenShare" size={22} />
-				</button>
+				{voice.sharing ? (
+					// Mientras compartís: un botón rojo que DICE lo que hace (antes era el mismo ícono
+					// pintado de otro color y no se entendía que servía para cortar).
+					<button
+						type="button"
+						className="call-control is-stop-share"
+						title="Dejar de compartir la pantalla"
+						onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'sharing'})}>
+						<ScreenShareOff size={18} />
+						<span>Dejar de compartir</span>
+					</button>
+				) : (
+					<button
+						type="button"
+						className="call-control"
+						title="Compartir pantalla"
+						// Se abre el selector con pantallas, ventanas y calidad.
+						onClick={() => openSharePicker()}>
+						<Icon name="screenShare" size={22} />
+					</button>
+				)}
 				<button
 					type="button"
 					className={`call-control${voice.deafened ? ' is-active' : ''}`}

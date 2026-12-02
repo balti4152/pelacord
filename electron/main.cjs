@@ -713,9 +713,10 @@ function createWindow() {
 		show: !startHidden,
 		backgroundColor: '#0b0912',
 		autoHideMenuBar: true,
-		// Barra de título integrada al tema: sin el texto "Pelacord" y con los botones nativos.
+		// Sin barra de título: los botones de minimizar/maximizar/cerrar los dibuja la app
+		// (WindowControls.tsx), así combinan con el fondo animado. Los nativos de Windows se
+		// pintaban con un color sólido que quedaba como un parche arriba a la derecha.
 		titleBarStyle: 'hidden',
-		titleBarOverlay: {color: '#1a181e', symbolColor: '#b1acbb', height: 40},
 		icon: iconPath ?? undefined,
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.cjs'),
@@ -755,6 +756,9 @@ function createWindow() {
 	});
 	// Cerrar (la X) esconde la ventana: la app sigue viva en la bandeja.
 	// Si la bandeja no existe, cerrar cierra DE VERDAD (nunca dejar al usuario encerrado).
+	const sendWindowState = () => sendToRenderer('pelacord:window-state', {maximized: mainWindow.isMaximized()});
+	mainWindow.on('maximize', sendWindowState);
+	mainWindow.on('unmaximize', sendWindowState);
 	mainWindow.on('close', (event) => {
 		if (isQuitting || !tray) return;
 		event.preventDefault();
@@ -2793,8 +2797,22 @@ ipcMain.on('pelacord:recording-hotkey', (event, recording) => {
 });
 
 /** Colores de la barra de título, para que siga el tema elegido. */
+/** Botones propios de la ventana. Cerrar hace lo mismo que la X nativa: esconde en la bandeja. */
+ipcMain.on('pelacord:window-control', (_event, action) => {
+	if (!mainWindow || mainWindow.isDestroyed()) return;
+	if (action === 'minimize') mainWindow.minimize();
+	else if (action === 'maximize') {
+		if (mainWindow.isMaximized()) mainWindow.unmaximize();
+		else mainWindow.maximize();
+	} else if (action === 'close') mainWindow.close();
+});
+
+ipcMain.handle('pelacord:window-maximized', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()));
+
 ipcMain.on('pelacord:set-titlebar', (_event, payload) => {
 	if (!mainWindow || mainWindow.isDestroyed()) return;
+	// Ya no hay botones nativos (ver WindowControls): no hay nada que pintar.
+	return;
 	const {color, symbolColor} = payload ?? {};
 	try {
 		mainWindow.setTitleBarOverlay({
