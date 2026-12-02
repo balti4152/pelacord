@@ -151,7 +151,9 @@ interface DesktopTransport {
 		name: string;
 		mime: string;
 		data: ArrayBuffer;
-	}): Promise<boolean>;
+	}): Promise<boolean | {ok: true; url: string}>;
+	/** Sube al servidor las imágenes del perfil que ya estaban en esta PC. */
+	syncProfileAssets?(): Promise<Partial<Record<'avatar' | 'banner' | 'particle' | 'deco', string>>>;
 	cacheMedia(payload: {url: string; name: string}): Promise<{ok: boolean; name?: string; error?: string}>;
 	openPath(target: string): Promise<void>;
 	downloadFile(payload: {id: string; attachmentId: string; url: string; name: string; size?: number}): Promise<{ok: boolean; path?: string; error?: string; cancelled?: boolean; resumable?: boolean}>;
@@ -304,4 +306,9 @@ export function peerToParticipant(presence: PeerPresence): VoiceParticipant {
 		deafened: presence.deafened,
 		sharing: presence.sharing,
 	};
+}
+
+/** La URL del servidor si la imagen del perfil se subió (si no, queda por P2P como antes). */
+export function cloudAssetUrl(result: boolean | {ok: true; url: string} | null | undefined): string | null {
+	return result && typeof result === 'object' && typeof result.url === 'string' ? result.url : null;
 }

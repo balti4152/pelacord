@@ -244,6 +244,9 @@ export class VoiceMesh {
 		this.signallingReady.clear();
 		this.local?.getTracks().forEach((track) => track.stop());
 		this.local = null;
+		this.rawMic?.getTracks().forEach((track) => track.stop());
+		this.rawMic = null;
+		this.closeGate();
 		this.screen?.getTracks().forEach((track) => track.stop());
 		this.screen = null;
 		this.clearScreenMix();
@@ -301,7 +304,7 @@ export class VoiceMesh {
 			audio: {
 				...(deviceId ? {deviceId} : {}),
 				echoCancellation: true,
-				noiseSuppression: true,
+				noiseSuppression: this.noise.suppression,
 				autoGainControl: true,
 				channelCount: {ideal: 1},
 				advanced: [{echoCancellation: fullEchoCancellation}],
@@ -325,6 +328,67 @@ export class VoiceMesh {
 	 */
 	private senders = new Map<string, {voice?: RTCRtpSender; screen?: RTCRtpSender}>();
 
+	/** Supresión de ruido: la del navegador y una puerta de ruido propia (umbral en dB o null). */
+	private noise: {suppression: boolean; gate: number | null} = {suppression: true, gate: null};
+	/** El micrófono tal cual (si hay puerta, lo que se manda es el procesado). */
+	private rawMic: MediaStream | null = null;
+	private gate: {context: AudioContext; timer: ReturnType<typeof setInterval>} | null = null;
+
+	async setNoiseOptions(options: {suppression: boolean; gate: number | null}): Promise<void> {
+		if (options.suppression === this.noise.suppression && options.gate === this.noise.gate) return;
+		const recapture = options.suppression !== this.noise.suppression || (options.gate === null) !== (this.noise.gate === null);
+		this.noise = {...options};
+		if (!this.unsubSignal || !this.local) return;
+		// Cambiar sólo la sensibilidad no hace falta volver a abrir el micrófono.
+		if (recapture) await this.captureMic(++this.micGeneration);
+	}
+
+	/**
+	 * Puerta de ruido: cuando el micrófono está por debajo del umbral (teclado, ventilador, ruido
+	 * de fondo) se silencia; apenas hablás se abre (en ~5 ms) y queda abierta un ratito después de
+	 * la última palabra, para no cortar el final de las frases.
+	 */
+	private applyGate(stream: MediaStream): MediaStream {
+		this.closeGate();
+		const context = new AudioContext();
+		const source = context.createMediaStreamSource(stream);
+		const analyser = context.createAnalyser();
+		analyser.fftSize = 1024;
+		const gain = context.createGain();
+		gain.gain.value = 0;
+		const destination = context.createMediaStreamDestination();
+		source.connect(analyser);
+		source.connect(gain);
+		gain.connect(destination);
+		const samples = new Float32Array(analyser.fftSize);
+		let open = false;
+		let lastLoud = 0;
+		const timer = setInterval(() => {
+			const threshold = this.noise.gate;
+			if (threshold === null) return;
+			analyser.getFloatTimeDomainData(samples);
+			let sum = 0;
+			for (const value of samples) sum += value * value;
+			const db = 20 * Math.log10(Math.sqrt(sum / samples.length) + 1e-9);
+			const now = performance.now();
+			if (db > threshold) lastLoud = now;
+			const shouldOpen = now - lastLoud < 250;
+			if (shouldOpen !== open) {
+				open = shouldOpen;
+				gain.gain.setTargetAtTime(open ? 1 : 0, context.currentTime, open ? 0.005 : 0.06);
+			}
+		}, 15);
+		this.gate = {context, timer};
+		return destination.stream;
+	}
+
+	private closeGate(): void {
+		if (!this.gate) return;
+		clearInterval(this.gate.timer);
+		void this.gate.context.close().catch(() => {});
+		this.gate = null;
+	}
+
 	getInputDeviceId(): string {
 		return this.inputDeviceId;
 	}
@@ -339,7 +403,7 @@ export class VoiceMesh {
 
 	private async captureMic(generation: number): Promise<void> {
 		const constraints = this.micConstraints();
-		const stream = await navigator.mediaDevices.getUserMedia(constraints).catch(() => null);
+		let stream = await navigator.mediaDevices.getUserMedia(constraints).catch(() => null);
 		if (generation !== this.micGeneration) {
 			stream?.getTracks().forEach((track) => track.stop());
 			return;
@@ -351,9 +415,19 @@ export class VoiceMesh {
 			return;
 		}
 		this.micUnavailable = false;
-		nextTrack.enabled = !this.muted;
-		this.local?.getTracks().forEach((track) => track.stop());
-		this.local = stream;
+		const previousRaw = this.rawMic;
+		const previous = this.local;
+		// Con la puerta de ruido se manda el audio procesado; el crudo se guarda para cerrarlo.
+		const sent = this.noise.gate !== null ? this.applyGate(stream) : stream;
+		if (this.noise.gate === null) this.closeGate();
+		sent.getAudioTracks().forEach((track) => {
+			track.enabled = !this.muted;
+		});
+		previous?.getTracks().forEach((track) => track.stop());
+		if (previousRaw && previousRaw !== previous) previousRaw.getTracks().forEach((track) => track.stop());
+		this.rawMic = stream;
+		this.local = sent;
+		stream = sent;
 		await this.ensureTracksOnAll();
 		if (this.local === stream) this.attachAnalyser(this.myId, stream);
 		this.emit();

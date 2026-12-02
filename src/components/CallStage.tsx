@@ -1,5 +1,5 @@
 import {type CSSProperties, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {RefreshCw, ScreenShareOff} from 'lucide-react';
+import {RefreshCw, Square} from 'lucide-react';
 import {ColorAvatar, Icon, IconButton} from '@/components/primitives';
 import {
 	useLocalScreen,
@@ -416,7 +416,7 @@ export function CallStage(): JSX.Element | null {
 						className="call-control is-stop-share"
 						title="Dejar de compartir la pantalla"
 						onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'sharing'})}>
-						<ScreenShareOff size={18} />
+						<Square size={13} fill="currentColor" strokeWidth={0} />
 						<span>Dejar de compartir</span>
 					</button>
 				) : (

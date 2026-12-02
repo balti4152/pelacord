@@ -148,6 +148,11 @@ export function App(): JSX.Element {
 		void voiceMesh.setInputDevice(state.settings.inputDeviceId);
 	}, [state.settings.inputDeviceId]);
 
+	// Supresión de ruido (la del navegador y la puerta de ruido).
+	useEffect(() => {
+		void voiceMesh.setNoiseOptions({suppression: state.settings.noiseSuppression !== false, gate: state.settings.noiseGate ?? null});
+	}, [state.settings.noiseSuppression, state.settings.noiseGate]);
+
 	// Sonidos de la interfaz.
 	const prevVoice = useRef({channelId: null as string | null, muted: false, deafened: false, sharing: false});
 	useEffect(() => {

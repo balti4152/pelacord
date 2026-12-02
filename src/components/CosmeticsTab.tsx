@@ -3,7 +3,7 @@ import {Avatar} from '@/components/primitives';
 import {ParticlePicker} from '@/components/ParticlePicker';
 import {ProfileOverlay} from '@/components/ProfileOverlay';
 import {COSMETIC_COLORS, DECORATIONS, DECORATION_CATEGORIES, PROFILE_OVERLAYS} from '@/lib/cosmetics';
-import {getDesktopTransport} from '@/lib/desktop';
+import {getDesktopTransport, cloudAssetUrl} from '@/lib/desktop';
 import {fileToDataUrl} from '@/lib/image';
 import {particleUrl} from '@/lib/particleImages';
 import type {Member, ParticleDirection} from '@/types';
@@ -48,6 +48,15 @@ export function CosmeticsTab({
 			try {
 				const data = await (await fetch(dataUrl)).arrayBuffer();
 				const ok = await transport.shareProfileAsset({kind, name: `${kind}.webp`, mime: 'image/webp', data});
+				const cloud = cloudAssetUrl(ok);
+				if (cloud) {
+					onPatch(
+						kind === 'deco'
+							? {customDeco: cloud, customDecoP2P: false, decoImage: undefined}
+							: {customParticle: cloud, customParticleP2P: false, particleImage: undefined},
+					);
+					return;
+				}
 				const endpoint = ok ? await transport.getFileEndpoint() : null;
 				if (endpoint?.host && endpoint.port) {
 					const url = `http://${endpoint.host}:${endpoint.port}/file/${kind}`;
@@ -235,14 +244,15 @@ export function CosmeticsTab({
 								onClick={() =>
 									onPatch({
 										profileEffect: item.id,
-										profileEffectColor: item.id === 'none' ? undefined : me.profileEffectColor ?? item.color,
+										// Cada efecto arranca con SU color (antes arrastraba el del efecto anterior: nieve roja).
+										profileEffectColor: item.id === 'none' ? undefined : item.color,
 									})
 								}>
 								<span className="cosmetic-card-preview">
 									<span className="cosmetic-overlay-demo">
 										<ProfileOverlay
 											effect={item.id}
-											color={me.profileEffectColor ?? item.color}
+											color={item.id === me.profileEffect ? (me.profileEffectColor ?? item.color) : item.color}
 											particle={me.customParticle}
 											imageId={me.particleImage}
 											direction={me.particleDirection}

@@ -798,6 +798,19 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 				.catch(() => {});
 		};
 		revisar();
+		// Una vez por sesión: las imágenes del perfil que estaban sólo en esta PC (perfiles de antes)
+		// se suben al servidor y el perfil pasa a usar esas URLs (se ven aunque la PC esté apagada).
+		const sincronizar = setTimeout(() => {
+			void transport.syncProfileAssets?.().then((urls) => {
+				const me = meRef.current;
+				const patch: Partial<Member> = {};
+				if (urls.avatar && (me.avatarP2P || /^(data|blob):/i.test(me.avatarUrl ?? ''))) Object.assign(patch, {avatarUrl: urls.avatar, avatarP2P: false});
+				if (urls.banner && (me.bannerP2P || /^(data|blob):/i.test(me.bannerUrl ?? ''))) Object.assign(patch, {bannerUrl: urls.banner, bannerP2P: false});
+				if (urls.particle && me.customParticleP2P) Object.assign(patch, {customParticle: urls.particle, customParticleP2P: false});
+				if (urls.deco && me.customDecoP2P) Object.assign(patch, {customDeco: urls.deco, customDecoP2P: false});
+				if (Object.keys(patch).length > 0) dispatch({type: 'updateProfile', patch});
+			}).catch(() => {});
+		}, 6000);
 		// Se vuelve a preguntar cada tanto: la IP propia puede cambiar de red. Si estás en más de una
 		// red ZeroTier, la app elige la que COMPARTÍS con tus amigos recién cuando los descubre; esto
 		// lo propaga (la presencia se publica cada 10 s, así que los demás lo toman enseguida).
@@ -805,6 +818,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		return () => {
 			activo = false;
 			clearInterval(timer);
+			clearTimeout(sincronizar);
 		};
 	}, []);
 

@@ -444,6 +444,77 @@ async function login(req, res, ip) {
 	sendJson(res, 200, publicAccount(account, token));
 }
 
+// ---------- Fotos de perfil y cosméticos ----------
+//
+// Cada uno sube su foto, banner, partícula y marco: así se ven aunque esté desconectado y quedan
+// iguales en todos lados. Cualquiera las puede VER (son imágenes de perfil); sólo el dueño las cambia.
+
+const ASSETS_DIR = process.env.ASSETS_DIR || '/var/lib/pelacord/assets';
+const ASSET_KINDS = new Set(['avatar', 'banner', 'particle', 'deco']);
+const ASSET_TYPES = {'image/gif': 'gif', 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg'};
+fs.mkdirSync(ASSETS_DIR, {recursive: true});
+
+async function serveAsset(req, res, owner, kind) {
+	const dir = path.join(ASSETS_DIR, owner);
+	let meta;
+	try {
+		meta = JSON.parse(await fs.promises.readFile(path.join(dir, `${kind}.json`), 'utf8'));
+	} catch {
+		res.writeHead(404).end();
+		return;
+	}
+	const file = path.join(dir, `${kind}.${meta.ext}`);
+	const stat = await fs.promises.stat(file).catch(() => null);
+	if (!stat) {
+		res.writeHead(404).end();
+		return;
+	}
+	// La URL lleva ?v=<versión>: con cada cambio cambia, así que se puede guardar en caché para siempre.
+	res.writeHead(200, {
+		'Content-Type': meta.type,
+		'Content-Length': stat.size,
+		'Cache-Control': 'public, max-age=31536000, immutable',
+		'Access-Control-Allow-Origin': '*',
+	});
+	if (req.method === 'HEAD') return res.end();
+	fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+
+async function receiveAsset(req, res, owner, kind, account) {
+	// Con sesión de cuenta, sólo se puede cambiar lo propio.
+	if (account && account.id !== owner) {
+		res.writeHead(403).end();
+		req.resume();
+		return;
+	}
+	const type = String(req.headers['content-type'] || '').split(';')[0].trim();
+	const ext = ASSET_TYPES[type];
+	const size = Number(req.headers['content-length']);
+	if (!ext || !(size > 0 && size <= 10 * 1024 * 1024)) {
+		res.writeHead(400).end();
+		req.resume();
+		return;
+	}
+	const dir = path.join(ASSETS_DIR, owner);
+	await fs.promises.mkdir(dir, {recursive: true});
+	const tmp = path.join(dir, `${kind}.${crypto.randomUUID()}.tmp`);
+	const hash = crypto.createHash('sha1');
+	try {
+		req.on('data', (chunk) => hash.update(chunk));
+		await pipeline(req, fs.createWriteStream(tmp));
+		for (const name of await fs.promises.readdir(dir)) {
+			if (name.startsWith(`${kind}.`) && !name.endsWith('.tmp')) await fs.promises.unlink(path.join(dir, name)).catch(() => {});
+		}
+		await fs.promises.rename(tmp, path.join(dir, `${kind}.${ext}`));
+		const version = hash.digest('hex').slice(0, 12);
+		await fs.promises.writeFile(path.join(dir, `${kind}.json`), JSON.stringify({type, ext, version}));
+		sendJson(res, 200, {path: `/assets/${owner}/${kind}?v=${version}`});
+	} catch {
+		fs.promises.unlink(tmp).catch(() => {});
+		if (!res.headersSent) res.writeHead(400).end();
+	}
+}
+
 // ---------- HTTP ----------
 
 const server = http.createServer((req, res) => {
@@ -453,6 +524,12 @@ const server = http.createServer((req, res) => {
 		return;
 	}
 	const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+	const asset = /^\/assets\/([\w-]{1,80})\/([a-z]+)$/.exec(url.pathname);
+	// Ver una foto de perfil no pide nada (las cargan las <img> de la app).
+	if (asset && ASSET_KINDS.has(asset[2]) && (req.method === 'GET' || req.method === 'HEAD')) {
+		serveAsset(req, res, asset[1], asset[2]).catch(() => res.destroy());
+		return;
+	}
 	if (url.pathname === '/account/register' && req.method === 'POST') {
 		register(req, res, ip).catch(() => sendJson(res, 500, {error: 'Error del servidor'}));
 		return;
@@ -466,6 +543,10 @@ const server = http.createServer((req, res) => {
 	if (!account && !keyOk(req.headers['x-pelacord-key'] || url.searchParams.get('key'))) {
 		res.writeHead(401).end();
 		req.resume();
+		return;
+	}
+	if (asset && ASSET_KINDS.has(asset[2]) && req.method === 'PUT') {
+		receiveAsset(req, res, asset[1], asset[2], account).catch(() => res.destroy());
 		return;
 	}
 	if (url.pathname === '/account/me' && req.method === 'GET') {

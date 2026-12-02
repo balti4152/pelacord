@@ -162,6 +162,10 @@ export interface Settings {
 	animatedBackground?: boolean;
 	/** Qué fondo, de qué color, a qué velocidad y si reacciona al mouse. */
 	background?: BackgroundSettings;
+	/** Reducción de ruido del navegador para el micrófono (por defecto prendida). */
+	noiseSuppression?: boolean;
+	/** Puerta de ruido: umbral en dB (más alto = corta más) o null si está apagada. */
+	noiseGate?: number | null;
 	messageDisplay: MessageDisplay;
 	fontScale: number;
 	customCss: string;

@@ -1,4 +1,4 @@
-import {RefreshCw} from 'lucide-react';
+import {RefreshCw, Square} from 'lucide-react';
 import {useMeshStates} from '@/components/RemoteMedia';
 import {Icon, IconButton} from '@/components/primitives';
 import {isDesktop} from '@/lib/desktop';
@@ -41,7 +41,7 @@ export function VoicePanel({onOpenVoice}: {onOpenVoice: () => void}): JSX.Elemen
 			<div className="voice-panel-controls">
 				<button
 					type="button"
-					className={`voice-mini${voice.sharing ? ' is-active' : ''}`}
+					className={`voice-mini${voice.sharing ? ' is-stop-share' : ''}`}
 					aria-pressed={voice.sharing}
 					title={voice.sharing ? 'Dejar de compartir' : 'Compartir pantalla'}
 					onClick={() => {
@@ -49,7 +49,8 @@ export function VoicePanel({onOpenVoice}: {onOpenVoice: () => void}): JSX.Elemen
 						if (voice.sharing) dispatch({type: 'toggleVoiceFlag', flag: 'sharing'});
 						else openSharePicker();
 					}}>
-					<Icon name="screenShare" size={18} />
+					{/* Compartiendo: el cuadrado de "detener" en rojo, que se entiende solo. */}
+					{voice.sharing ? <Square size={13} fill="currentColor" strokeWidth={0} /> : <Icon name="screenShare" size={18} />}
 				</button>
 				<button
 					type="button"

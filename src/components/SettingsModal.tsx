@@ -1,9 +1,10 @@
 import {type ChangeEvent, type CSSProperties, useEffect, useState} from 'react';
+import {Code2, IdCard, Keyboard, type LucideIcon, Mic, Palette, Server, Sparkles, UserRound} from 'lucide-react';
 import {AvatarEditor} from '@/components/AvatarEditor';
 import {CosmeticsTab} from '@/components/CosmeticsTab';
 import {Avatar, ColorAvatar, Icon} from '@/components/primitives';
 import {useLocalStream, useMediaDevices, useOutputVolume} from '@/components/RemoteMedia';
-import {type Account, getDesktopTransport, type NetworkInfo} from '@/lib/desktop';
+import {type Account, getDesktopTransport, type NetworkInfo, cloudAssetUrl} from '@/lib/desktop';
 import {forgetAccount} from '@/lib/identity';
 import {THEME_LIST, themeDef} from '@/lib/themes';
 import {BACKGROUND_KINDS, DEFAULT_BACKGROUND, type BackgroundSettings} from '@/lib/backgrounds';
@@ -67,11 +68,39 @@ const BANNER_MAX = 640;
 /** Tamaño del avatar estático que se guarda (entra cómodo en el mensaje de presencia). */
 const AVATAR_SOURCE = 256;
 
+
+type SettingsTabId = 'account' | 'profile' | 'cosmetics' | 'appearance' | 'voice' | 'network' | 'hotkeys' | 'customcss';
+
+/** Las secciones de Ajustes, agrupadas y con su ícono. */
+const SETTINGS_GROUPS: Array<{label: string; items: Array<{id: SettingsTabId; label: string; icon: LucideIcon}>}> = [
+	{
+		label: 'Usuario',
+		items: [
+			{id: 'account', label: 'Mi cuenta', icon: UserRound},
+			{id: 'profile', label: 'Perfil', icon: IdCard},
+			{id: 'cosmetics', label: 'Cosméticos', icon: Sparkles},
+		],
+	},
+	{
+		label: 'App',
+		items: [
+			{id: 'appearance', label: 'Apariencia', icon: Palette},
+			{id: 'voice', label: 'Voz y audio', icon: Mic},
+			{id: 'hotkeys', label: 'Atajos', icon: Keyboard},
+			{id: 'network', label: 'Servidor', icon: Server},
+		],
+	},
+	{
+		label: 'Avanzado',
+		items: [{id: 'customcss', label: 'CSS personalizado', icon: Code2}],
+	},
+];
+
 export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 	const {state, updateProfile, updateSettings, setCssVariable, hotkeyFailures} = useStore();
 	const me = state.me;
 	const outputVolume = useOutputVolume();
-	const [tab, setTab] = useState<'account' | 'profile' | 'cosmetics' | 'appearance' | 'voice' | 'network' | 'hotkeys' | 'customcss'>('account');
+	const [tab, setTab] = useState<SettingsTabId>('account');
 	const [avatarFile, setAvatarFile] = useState<File | null>(null);
 
 	function handleAvatar(event: ChangeEvent<HTMLInputElement>): void {
@@ -100,6 +129,12 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 			try {
 				const data = await file.arrayBuffer();
 				const ok = await transport.shareProfileAsset({kind: 'avatar', name: file.name, mime: file.type || 'image/gif', data});
+				const cloud = cloudAssetUrl(ok);
+				if (cloud) {
+					const poster = await fileToDataUrl(file, 96, 0.8).catch(() => undefined);
+					updateProfile({avatarUrl: cloud, avatarCrop: crop, avatarP2P: false, avatarPoster: poster});
+					return;
+				}
 				const endpoint = ok ? await transport.getFileEndpoint() : null;
 				if (endpoint?.host && endpoint.port) {
 					// Cuadro fijo (primer cuadro del GIF): para los tamaños chicos y de respaldo.
@@ -132,6 +167,11 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 				const data = await (await fetch(respaldo)).arrayBuffer();
 				const mime = respaldo.slice(5, respaldo.indexOf(';')) || 'image/webp';
 				const ok = await transport.shareProfileAsset({kind: 'avatar', name: 'avatar', mime, data});
+				const cloud = cloudAssetUrl(ok);
+				if (cloud) {
+					updateProfile({avatarUrl: cloud, avatarCrop: crop, avatarP2P: false, avatarPoster: undefined});
+					return;
+				}
 				const endpoint = ok ? await transport.getFileEndpoint() : null;
 				if (endpoint?.port) {
 					updateProfile({avatarUrl: `http://127.0.0.1:${endpoint.port}/file/avatar?v=${Date.now()}`, avatarCrop: crop, avatarP2P: true, avatarPoster: undefined});
@@ -158,6 +198,11 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 			try {
 				const data = await file.arrayBuffer();
 				const ok = await transport.shareProfileAsset({kind: 'banner', name: file.name, mime: file.type || 'image/gif', data});
+				const cloud = cloudAssetUrl(ok);
+				if (cloud) {
+					updateProfile({bannerUrl: cloud, bannerColor: undefined, bannerP2P: false});
+					return;
+				}
 				const endpoint = ok ? await transport.getFileEndpoint() : null;
 				if (endpoint?.host && endpoint.port) {
 					updateProfile({
@@ -174,6 +219,20 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 		// Respaldo: un cuadro fijo reducido, nunca el GIF crudo (ver la nota en saveAvatar: el data URL
 		// gigante rompe el mensaje de presencia y los demás no ven nada).
 		const respaldo = await fileToDataUrl(file, BANNER_MAX, 0.8).catch(() => undefined);
+		// Banner fijo: también al servidor (si no, viajaba como data: dentro de la presencia).
+		if (respaldo && transport) {
+			try {
+				const data = await (await fetch(respaldo)).arrayBuffer();
+				const mime = respaldo.slice(5, respaldo.indexOf(';')) || 'image/webp';
+				const cloud = cloudAssetUrl(await transport.shareProfileAsset({kind: 'banner', name: 'banner', mime, data}));
+				if (cloud) {
+					updateProfile({bannerUrl: cloud, bannerColor: undefined, bannerP2P: false});
+					return;
+				}
+			} catch {
+				// queda como data URL
+			}
+		}
 		updateProfile({bannerUrl: respaldo, bannerColor: undefined, bannerP2P: false});
 	}
 
@@ -185,52 +244,21 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 		<div className="modal-backdrop" onClick={onClose}>
 			<div className="modal" onClick={(e) => e.stopPropagation()}>
 				<nav className="modal-nav">
-					<div className="modal-nav-category">Ajustes</div>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'account' ? ' is-active' : ''}`}
-						onClick={() => setTab('account')}>
-						Mi cuenta
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'profile' ? ' is-active' : ''}`}
-						onClick={() => setTab('profile')}>
-						Perfil
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'cosmetics' ? ' is-active' : ''}`}
-						onClick={() => setTab('cosmetics')}>
-						Cosméticos
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'appearance' ? ' is-active' : ''}`}
-						onClick={() => setTab('appearance')}>
-						Apariencia
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'voice' ? ' is-active' : ''}`}
-						onClick={() => setTab('voice')}>
-						Voz
-					</button>
-					<button type="button" className={`modal-nav-item${tab === 'network' ? ' is-active' : ''}`} onClick={() => setTab('network')}>
-						Servidor
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'hotkeys' ? ' is-active' : ''}`}
-						onClick={() => setTab('hotkeys')}>
-						Atajos
-					</button>
-					<button
-						type="button"
-						className={`modal-nav-item${tab === 'customcss' ? ' is-active' : ''}`}
-						onClick={() => setTab('customcss')}>
-						CSS personalizado
-					</button>
+					{SETTINGS_GROUPS.map((group) => (
+						<div className="modal-nav-group" key={group.label}>
+							<div className="modal-nav-category">{group.label}</div>
+							{group.items.map((item) => (
+								<button
+									key={item.id}
+									type="button"
+									className={`modal-nav-item${tab === item.id ? ' is-active' : ''}`}
+									onClick={() => setTab(item.id)}>
+									<item.icon size={16} strokeWidth={1.9} />
+									<span>{item.label}</span>
+								</button>
+							))}
+						</div>
+					))}
 				</nav>
 
 				<div className="modal-content" style={{position: 'relative'}}>
@@ -307,6 +335,9 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 								outputDeviceId={state.settings.outputDeviceId}
 								onInput={(v) => updateSettings({inputDeviceId: v})}
 								onOutput={(v) => updateSettings({outputDeviceId: v})}
+								noiseSuppression={state.settings.noiseSuppression !== false}
+								noiseGate={state.settings.noiseGate ?? null}
+								onNoise={(v) => updateSettings(v)}
 							/>
 						) : null}
 
@@ -360,15 +391,10 @@ function AccountTab(props: {
 			<h2 className="modal-title">Mi cuenta</h2>
 			<div className="settings-section">
 				<label className="settings-label" htmlFor="acct-name">
-					Nombre
+					Nombre visible
 				</label>
 				<input id="acct-name" className="input" value={props.name} onChange={(e) => props.onName(e.target.value)} />
-			</div>
-			<div className="settings-section">
-				<label className="settings-label" htmlFor="acct-tag">
-					Etiqueta
-				</label>
-				<input id="acct-tag" className="input" value={props.tag} maxLength={4} onChange={(e) => props.onTag(e.target.value)} />
+				<p className="settings-hint">Así te ven los demás. Para entrar seguís usando tu usuario o tu mail.</p>
 			</div>
 			<div className="settings-section">
 				<label className="settings-label" htmlFor="acct-status">
@@ -931,12 +957,15 @@ function VoiceTab(props: {
 	outputDeviceId: string;
 	onInput: (v: string) => void;
 	onOutput: (v: string) => void;
+	noiseSuppression: boolean;
+	noiseGate: number | null;
+	onNoise: (v: {noiseSuppression?: boolean; noiseGate?: number | null}) => void;
 }): JSX.Element {
 	const {inputs, outputs} = useMediaDevices();
 	const [monitor, setMonitor] = useState(false);
 	return (
 		<>
-			<h2 className="modal-title">Voz</h2>
+			<h2 className="modal-title">Voz y audio</h2>
 			<div className="settings-section">
 				<label className="settings-label" htmlFor="mic-device">
 					Micrófono
@@ -987,6 +1016,30 @@ function VoiceTab(props: {
 					))}
 				</select>
 				<p className="settings-hint">Se aplica a la voz de la llamada y a la música de la Jam.</p>
+			</div>
+			<div className="settings-section">
+				<span className="settings-label">Supresión de ruido</span>
+				<label className="settings-toggle">
+					<input type="checkbox" checked={props.noiseSuppression} onChange={(event) => props.onNoise({noiseSuppression: event.target.checked})} />
+					<span>Reducir el ruido de fondo</span>
+				</label>
+				<label className="settings-toggle">
+					<input type="checkbox" checked={props.noiseGate !== null} onChange={(event) => props.onNoise({noiseGate: event.target.checked ? -50 : null})} />
+					<span>Silenciar cuando no hablo (puerta de ruido)</span>
+				</label>
+				{props.noiseGate !== null ? (
+					<div className="noise-gate">
+						<label htmlFor="noise-gate">Sensibilidad: corta todo lo que esté por debajo de {props.noiseGate} dB</label>
+						<input id="noise-gate" type="range" min={-70} max={-25} step={1} value={props.noiseGate} onChange={(event) => props.onNoise({noiseGate: Number(event.target.value)})} />
+						<div className="noise-gate-scale">
+							<span>Corta poco</span>
+							<span>Corta mucho</span>
+						</div>
+					</div>
+				) : null}
+				<p className="settings-hint">
+					La reducción quita ruidos constantes (ventilador, aire). La puerta de ruido además deja el micrófono mudo mientras no hablás: si te corta las palabras, bajá la sensibilidad.
+				</p>
 			</div>
 		</>
 	);

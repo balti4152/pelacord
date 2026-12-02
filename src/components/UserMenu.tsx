@@ -280,6 +280,9 @@ export function ProfilePopover({
 					original={user.particleOriginal}
 				/>
 				<div className="profile-popover-banner" style={bannerStyle} />
+				<button type="button" className="profile-popover-close" onClick={onClose} aria-label="Cerrar">
+					<Icon name="x" size={16} />
+				</button>
 				<div className="profile-popover-body">
 					<div className="profile-popover-avatar">
 						<ColorAvatar
@@ -300,34 +303,38 @@ export function ProfilePopover({
 						/>
 					</div>
 					<div className="profile-popover-name">{user.name}</div>
-					{user.tag ? <div className="profile-popover-sub">#{user.tag}</div> : null}
 					{user.status ? <div className="profile-popover-status">{user.status}</div> : null}
-					{user.bio ? <div className="profile-popover-bio">{user.bio}</div> : null}
+					{user.bio ? (
+						<section className="profile-popover-section">
+							<h3>Sobre mí</h3>
+							<p className="profile-popover-bio">{user.bio}</p>
+						</section>
+					) : null}
 					{canVolume ? (
-						<label className="call-menu-volume">
-							<Icon name="speaker" size={16} />
-							<input
-								type="range"
-								min={0}
-								max={1}
-								step={0.05}
-								value={volume}
-								onChange={(event) => voiceMesh.setPeerVolume(user.id, Number(event.target.value))}
-							/>
-							<span className="call-menu-value">{Math.round(volume * 100)}%</span>
-						</label>
+						<section className="profile-popover-section">
+							<h3>Volumen</h3>
+							<label className="call-menu-volume">
+								<Icon name="speaker" size={16} />
+								<input
+									type="range"
+									min={0}
+									max={1}
+									step={0.05}
+									value={volume}
+									onChange={(event) => voiceMesh.setPeerVolume(user.id, Number(event.target.value))}
+								/>
+								<span className="call-menu-value">{Math.round(volume * 100)}%</span>
+							</label>
+						</section>
 					) : null}
 					<div className="profile-popover-actions">
 						<button
 							type="button"
-							className="button secondary"
+							className="profile-popover-link"
 							onClick={() => {
 								void navigator.clipboard.writeText(user.id);
 							}}>
 							Copiar ID
-						</button>
-						<button type="button" className="button primary" onClick={onClose}>
-							Cerrar
 						</button>
 					</div>
 				</div>

@@ -2562,7 +2562,57 @@ function registerSavedProfileAssets() {	try {
 	}
 }
 
-ipcMain.handle('pelacord:share-profile-asset', (_event, payload) => {
+/**
+ * Sube una imagen del perfil (foto, banner, partícula, marco) al servidor y devuelve su URL.
+ * Desde el servidor la ven todos aunque esta PC esté apagada. null si no se pudo.
+ */
+function uploadProfileAsset(kind, filePath, mime) {
+	if (!myPeerId || !serverAuthed()) return Promise.resolve(null);
+	return new Promise((resolve) => {
+		let size = 0;
+		try {
+			size = fs.statSync(filePath).size;
+		} catch {
+			resolve(null);
+			return;
+		}
+		const request = serverRequest(`/assets/${encodeURIComponent(myPeerId)}/${kind}`, {
+			method: 'PUT',
+			timeout: 20000,
+			headers: {'content-type': mime, 'content-length': String(size)},
+		});
+		request.on('response', (response) => {
+			let text = '';
+			response.setEncoding('utf8');
+			response.on('data', (chunk) => { text += chunk; });
+			response.on('end', () => {
+				try {
+					const value = JSON.parse(text);
+					resolve(response.statusCode === 200 && typeof value.path === 'string' ? new URL(value.path, serverConfig.url).toString() : null);
+				} catch {
+					resolve(null);
+				}
+			});
+		});
+		request.on('timeout', () => request.destroy());
+		request.on('error', () => resolve(null));
+		fs.createReadStream(filePath).on('error', () => request.destroy()).pipe(request);
+	});
+}
+
+/** Sube las imágenes del perfil que ya estaban guardadas en esta PC (perfiles de antes). */
+ipcMain.handle('pelacord:sync-profile-assets', async () => {
+	const urls = {};
+	for (const kind of PROFILE_ASSETS) {
+		const file = sharedFiles.get(kind);
+		if (!file) continue;
+		const url = await uploadProfileAsset(kind, file.path, file.mime);
+		if (url) urls[kind] = url;
+	}
+	return urls;
+});
+
+ipcMain.handle('pelacord:share-profile-asset', async (_event, payload) => {
 	const {kind, name, mime, data} = payload ?? {};
 	if (!PROFILE_ASSETS.includes(kind) || !data) return false;
 	try {
@@ -2583,13 +2633,16 @@ ipcMain.handle('pelacord:share-profile-asset', (_event, payload) => {
 		const fileName = `${kind}.${ext}`;
 		const filePath = path.join(dir, fileName);
 		fs.writeFileSync(filePath, Buffer.from(data));
+		const savedMime = animated ? 'image/gif' : mime || 'image/webp';
 		sharedFiles.set(kind, {
 			path: filePath,
 			name: fileName,
-			mime: animated ? 'image/gif' : mime || 'image/webp',
+			mime: savedMime,
 			size: fs.statSync(filePath).size,
 		});
-		return true;
+		// También al servidor: así se ve aunque esta PC esté apagada. Si no se puede, queda por P2P.
+		const url = await uploadProfileAsset(kind, filePath, savedMime);
+		return url ? {ok: true, url} : true;
 	} catch (error) {
 		console.error('[pelacord] share-profile-asset error', String(error));
 		return false;
