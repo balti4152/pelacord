@@ -2056,3 +2056,8 @@ input[type='range'] {
 .music-row-jump:hover {
 	transform: scale(1.08);
 }
+
+/* Sin el boton de reconectar quedan 3: ocupan todo el ancho. */
+.voice-panel-controls {
+	grid-template-columns: repeat(3, 1fr);
+}
