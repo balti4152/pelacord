@@ -1,8 +1,7 @@
-import {RefreshCw, Square} from 'lucide-react';
+import {Square} from 'lucide-react';
 import {useMeshStates} from '@/components/RemoteMedia';
 import {Icon, IconButton} from '@/components/primitives';
 import {isDesktop} from '@/lib/desktop';
-import {voiceMesh} from '@/lib/media';
 import {openSharePicker} from '@/lib/sharePicker';
 import {useStore} from '@/state/store';
 
@@ -67,9 +66,6 @@ export function VoicePanel({onOpenVoice}: {onOpenVoice: () => void}): JSX.Elemen
 					title={voice.deafened ? 'Activar audio' : 'Ensordecer y silenciar el micrófono'}
 					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'deafened'})}>
 					<Icon name={voice.deafened ? 'headphonesOff' : 'headphones'} size={18} />
-				</button>
-				<button type="button" className="voice-mini" aria-label="Reconectar voz" title="Reconectar voz" disabled={!others.length} onClick={() => void voiceMesh.reconnect()}>
-					<RefreshCw size={17} />
 				</button>
 			</div>
 		</div>

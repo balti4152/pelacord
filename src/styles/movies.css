@@ -1,109 +1,100 @@
 /*
- * Pelaflix con el mismo estilo que Música (Spotify): panel translúcido sobre el fondo animado (que
- * en Pelaflix se tiñe de rojo), cabecera con pestañas en píldora y buscador, una portada redondeada
- * y tarjetas que se iluminan al pasar el mouse con el botón de play que aparece (sin agrandarse:
- * antes se cortaban dentro de la fila). Todo con prefijo .pf-.
+ * Pelaflix, armado como Netflix: fondo casi negro, portada a todo lo ancho que va rotando, filas
+ * que se deslizan con flechas, el top 10 con números gigantes y un detalle grande.
+ * Todo con prefijo .pf- para no chocar con los estilos viejos de .movies-*.
  */
-
-.app-shell > .movies-view.pf {
-	--pf-red: #e50914;
-	--pf-pad: 1.25rem;
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-	overflow: hidden;
-	isolation: isolate;
-	background-color: transparent;
-	color: var(--text-primary);
-}
 
 /*
- * El vidrio va en una capa aparte: un backdrop-filter en el panel mismo encerraría adentro del
- * panel al detalle y al reproductor (que ocupan toda la ventana).
+ * Netflix, pero translúcido: el panel deja ver el fondo animado (en Pelaflix, rojo) y la portada se
+ * funde con transparencia en vez de con un negro sólido.
  */
-.app-shell > .movies-view.pf::before {
-	content: '';
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	background-color: rgb(12 11 16 / 0.5);
-	backdrop-filter: blur(14px) saturate(1.1);
-	pointer-events: none;
+.movies-view.pf {
+	--pf-bg: rgb(10 9 13 / 0.62);
+	--pf-red: #e50914;
+	--pf-pad: clamp(1.25rem, 3.5vw, 3rem);
+	position: relative;
+	display: block;
+	/* !important: la tarjeta del medio (redesign.css, que carga después) pone overflow: hidden y
+	   Pelaflix dejaba de scrollear con la rueda. */
+	overflow-y: auto !important;
+	overflow-x: hidden !important;
+	background-color: var(--pf-bg) !important;
+	border-color: rgb(255 255 255 / 0.06) !important;
+	color: #ffffff;
+	scrollbar-width: thin;
 }
 
-/* ------------------------------------------------------------- cabecera --- */
+/* ---------------------------------------------------------------- barra --- */
 
-.pf-header {
+.pf-nav {
+	position: sticky;
+	top: 0;
+	z-index: 20;
 	display: flex;
 	align-items: center;
-	gap: 0.875rem;
-	flex-shrink: 0;
-	height: 3.5rem;
+	gap: 1.75rem;
+	height: 4rem;
 	padding: 0 var(--pf-pad);
-	padding-right: calc(var(--window-controls-width, 8.75rem) + 0.75rem);
-	border-bottom: 1px solid var(--line);
+	/* Arriba a la derecha van los botones de la ventana. */
+	padding-right: calc(var(--window-controls-width, 8.75rem) + 0.5rem);
+	margin-bottom: -4rem;
+	background: linear-gradient(180deg, rgb(0 0 0 / 0.75), transparent);
+	transition: background-color 300ms ease;
 	-webkit-app-region: drag;
 }
 
-.pf-header button,
-.pf-header input,
-.pf-header label {
+.pf-nav.is-solid {
+	background-color: rgb(10 9 13 / 0.72);
+	backdrop-filter: blur(16px) saturate(1.1);
+	box-shadow: 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.pf-nav button,
+.pf-nav input {
 	-webkit-app-region: no-drag;
 }
 
 .pf-brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.5rem;
-	font-weight: 650;
-	letter-spacing: -0.01em;
+	font-size: 1.6rem;
+	font-weight: 900;
+	letter-spacing: -0.02em;
+	color: var(--pf-red);
+	text-shadow: 0 2px 12px rgb(0 0 0 / 0.5);
 	user-select: none;
 }
 
-.pf-brand svg {
-	color: var(--pf-red);
-}
-
-.pf-tabs {
+.pf-links {
 	display: flex;
-	padding: 0.2rem;
-	border-radius: 999px;
-	background: var(--surface-2);
-	border: 1px solid var(--line);
+	align-items: center;
+	gap: 1.25rem;
+	flex: 1;
 }
 
-.pf-tabs button {
-	height: 1.9rem;
-	padding: 0 0.875rem;
-	border-radius: 999px;
-	font-size: 0.8125rem;
-	font-weight: 550;
-	color: var(--text-tertiary);
-	transition: color 150ms ease, background-color 150ms ease;
+.pf-links button {
+	font-size: 0.875rem;
+	color: rgb(255 255 255 / 0.75);
+	transition: color 160ms ease;
 }
 
-.pf-tabs button:hover {
-	color: var(--text-primary);
+.pf-links button:hover,
+.pf-links button.is-active {
+	color: #ffffff;
 }
 
-.pf-tabs button.is-active {
-	background: var(--surface-4);
-	color: var(--text-primary);
+.pf-links button.is-active {
+	font-weight: 600;
 }
 
 .pf-live-pill {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.4rem;
-	height: 1.75rem;
-	padding: 0 0.7rem;
+	padding: 0.2rem 0.6rem;
 	border-radius: 999px;
-	background: rgb(229 9 20 / 0.16);
-	border: 1px solid rgb(229 9 20 / 0.35);
+	background: rgb(229 9 20 / 0.18);
+	color: #ff6b72;
 	font-size: 0.75rem;
 	font-weight: 600;
-	color: #ff8a8f;
 }
 
 .pf-live-dot {
@@ -111,90 +102,72 @@
 	height: 0.45rem;
 	border-radius: 999px;
 	background: var(--pf-red);
-	animation: pf-live 1.6s ease-in-out infinite;
+	box-shadow: 0 0 0 0 rgb(229 9 20 / 0.6);
+	animation: pf-pulse 1.8s ease-out infinite;
 }
 
-@keyframes pf-live {
-	50% {
-		opacity: 0.35;
+@keyframes pf-pulse {
+	70% {
+		box-shadow: 0 0 0 0.45rem rgb(229 9 20 / 0);
 	}
-}
-
-.pf-search {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	margin-left: auto;
-	width: min(20rem, 32vw);
-	height: 2.25rem;
-	padding: 0 0.875rem;
-	border-radius: 999px;
-	background: var(--surface-2);
-	border: 1px solid var(--line);
-	color: var(--text-tertiary);
-	transition: border-color 150ms ease, background-color 150ms ease;
-}
-
-.pf-search:focus-within {
-	border-color: var(--line-strong);
-	background: var(--surface-3);
-}
-
-.pf-search input {
-	flex: 1;
-	min-width: 0;
-	border: 0;
-	outline: none;
-	background: transparent;
-	color: var(--text-primary);
-	font-size: 0.875rem;
-}
-
-.pf-search-clear {
-	display: grid;
-	place-items: center;
-	color: var(--text-tertiary);
-}
-
-.pf-search-clear:hover {
-	color: var(--text-primary);
+	100% {
+		box-shadow: 0 0 0 0 rgb(229 9 20 / 0);
+	}
 }
 
 .pf-icon {
 	display: grid;
 	place-items: center;
-	width: 2rem;
-	height: 2rem;
+	width: 2.25rem;
+	height: 2.25rem;
 	border-radius: 999px;
-	color: var(--text-secondary);
-	transition: background-color 150ms ease, color 150ms ease;
+	color: #ffffff;
+	transition: background-color 160ms ease;
 }
 
 .pf-icon:hover {
-	background: var(--surface-3);
-	color: var(--text-primary);
+	background: rgb(255 255 255 / 0.1);
 }
 
-/* El contenido scrollea debajo de la cabecera (que queda fija, como en Música). */
-.pf-body {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	overflow-x: hidden;
-	padding: var(--pf-pad) 0 0;
-	scrollbar-width: thin;
+.pf-search {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	height: 2.25rem;
+	border: 1px solid transparent;
+	transition: border-color 200ms ease, background-color 200ms ease;
+}
+
+.pf-search input {
+	width: 0;
+	padding: 0;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: #ffffff;
+	font-size: 0.875rem;
+	transition: width 260ms ease, padding 260ms ease;
+}
+
+.pf-search.is-open {
+	border-color: rgb(255 255 255 / 0.7);
+	background: rgb(0 0 0 / 0.75);
+	padding-right: 0.5rem;
+}
+
+.pf-search.is-open input {
+	width: 14rem;
+	padding: 0 0.25rem;
 }
 
 /* --------------------------------------------------------------- portada --- */
 
 .pf-hero {
 	position: relative;
-	height: clamp(17rem, 42vh, 25rem);
-	margin: 0 var(--pf-pad);
-	border-radius: var(--radius-xl, 1rem);
+	height: min(78vh, 46rem);
+	min-height: 26rem;
 	overflow: hidden;
-	box-shadow: 0 20px 50px -20px rgb(0 0 0 / 0.8);
-	animation: pf-fade 600ms ease;
+	animation: pf-fade 700ms ease;
 }
 
 @keyframes pf-fade {
@@ -207,9 +180,12 @@
 	position: absolute;
 	inset: 0;
 	background-size: cover;
-	background-position: center 22%;
+	background-position: center 20%;
 	transform: scale(1.04);
 	animation: pf-drift 18s ease-out forwards;
+	/* La imagen se desvanece hacia abajo y deja ver el fondo (sin franja negra). */
+	-webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+	mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
 }
 
 @keyframes pf-drift {
@@ -221,62 +197,61 @@
 .pf-hero-shade {
 	position: absolute;
 	inset: 0;
-	background:
-		linear-gradient(90deg, rgb(10 9 13 / 0.9) 0%, rgb(10 9 13 / 0.55) 40%, transparent 72%),
-		linear-gradient(0deg, rgb(10 9 13 / 0.75) 0%, transparent 50%);
+	background: linear-gradient(90deg, rgb(10 9 13 / 0.85) 0%, rgb(10 9 13 / 0.45) 35%, transparent 65%);
 }
 
 .pf-hero-info {
 	position: absolute;
-	left: 2rem;
-	bottom: 2rem;
-	width: min(34rem, 62%);
+	left: var(--pf-pad);
+	bottom: 22%;
+	width: min(36rem, 60%);
 	display: flex;
 	flex-direction: column;
-	gap: 0.75rem;
+	gap: 0.875rem;
 }
 
 .pf-hero-title {
-	font-size: clamp(1.9rem, 3.6vw, 3rem);
+	font-size: clamp(2.25rem, 5vw, 4rem);
 	font-weight: 800;
-	line-height: 1;
+	line-height: 0.98;
 	letter-spacing: -0.035em;
 	text-shadow: 0 4px 24px rgb(0 0 0 / 0.5);
 }
 
 .pf-hero-overview {
 	display: -webkit-box;
-	-webkit-line-clamp: 2;
+	-webkit-line-clamp: 3;
 	-webkit-box-orient: vertical;
 	overflow: hidden;
-	font-size: 0.9375rem;
+	font-size: 1rem;
 	line-height: 1.45;
-	color: rgb(255 255 255 / 0.85);
+	color: rgb(255 255 255 / 0.88);
+	text-shadow: 0 2px 8px rgb(0 0 0 / 0.6);
 }
 
 .pf-hero-dots {
 	position: absolute;
-	right: 1.5rem;
-	bottom: 1.5rem;
+	right: var(--pf-pad);
+	bottom: 22%;
 	display: flex;
 	gap: 0.375rem;
 }
 
 .pf-hero-dots button {
-	width: 0.45rem;
-	height: 0.45rem;
+	width: 1.5rem;
+	height: 0.2rem;
 	border-radius: 999px;
-	background: rgb(255 255 255 / 0.35);
+	background: rgb(255 255 255 / 0.3);
 	transition: background-color 200ms ease, width 200ms ease;
 }
 
 .pf-hero-dots button.is-active {
-	width: 1.4rem;
+	width: 2.25rem;
 	background: #ffffff;
 }
 
 .pf-hero-empty {
-	min-height: 4rem;
+	height: 8rem;
 }
 
 /* ------------------------------------------------------------- metadatos --- */
@@ -318,17 +293,13 @@
 .pf-btn {
 	display: inline-flex;
 	align-items: center;
-	gap: 0.5rem;
+	gap: 0.6rem;
 	height: 2.75rem;
-	padding: 0 1.4rem 0 1.15rem;
-	border-radius: 999px;
-	font-size: 0.9375rem;
+	padding: 0 1.5rem 0 1.25rem;
+	border-radius: 0.3rem;
+	font-size: 1rem;
 	font-weight: 700;
 	transition: background-color 140ms ease, transform 140ms ease;
-}
-
-.pf-btn:hover {
-	transform: scale(1.03);
 }
 
 .pf-btn:active {
@@ -336,22 +307,22 @@
 }
 
 .pf-btn.is-play {
-	background: var(--pf-red);
-	color: #ffffff;
+	background: #ffffff;
+	color: #000000;
 }
 
 .pf-btn.is-play:hover {
-	background: #f6121d;
+	background: rgb(255 255 255 / 0.78);
 }
 
 .pf-btn.is-more {
-	background: rgb(255 255 255 / 0.14);
+	background: rgb(255 255 255 / 0.16);
 	color: #ffffff;
-	backdrop-filter: blur(8px);
+	backdrop-filter: blur(10px);
 }
 
 .pf-btn.is-more:hover {
-	background: rgb(255 255 255 / 0.22);
+	background: rgb(255 255 255 / 0.24);
 }
 
 .pf-btn.is-small {
@@ -365,64 +336,41 @@
 /* ----------------------------------------------------------------- filas --- */
 
 .pf-rows {
+	position: relative;
+	z-index: 2;
 	display: flex;
 	flex-direction: column;
-	gap: 1.25rem;
-	padding: 1.25rem 0 0.5rem;
-}
-
-.pf-row-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	padding: 0 var(--pf-pad);
-	margin-bottom: 0.25rem;
+	gap: 2.25rem;
+	margin-top: -6rem;
+	padding-bottom: 2rem;
 }
 
 .pf-row-title {
+	padding: 0 var(--pf-pad);
+	margin-bottom: 0.625rem;
 	font-size: 1.25rem;
 	font-weight: 700;
-	letter-spacing: -0.015em;
+	letter-spacing: -0.01em;
 }
 
-.pf-row-arrows {
-	display: flex;
-	gap: 0.375rem;
-}
-
-.pf-row-arrow {
-	display: grid;
-	place-items: center;
-	width: 2rem;
-	height: 2rem;
-	border-radius: 999px;
-	background: var(--surface-3);
-	color: var(--text-primary);
-	transition: background-color 150ms ease, opacity 150ms ease;
-}
-
-.pf-row-arrow:hover:not(:disabled) {
-	background: var(--surface-4);
-}
-
-.pf-row-arrow:disabled {
-	opacity: 0.35;
-	cursor: default;
+.pf-row-frame {
+	position: relative;
 }
 
 /*
- * Sólo de costado: overflow-y: hidden (antes quedaba en "auto" y la fila tenía su propio scroll
- * vertical). Como nada se agranda, el relleno de abajo alcanza para la sombra.
+ * Sólo scrollea de costado (overflow-y: hidden; antes "visible" se convertía en "auto" y la fila
+ * tenía scroll vertical propio). El relleno de arriba y abajo deja lugar a la tarjeta que crece,
+ * así no se corta.
  */
 .pf-row-track {
 	display: flex;
-	gap: 0.25rem;
-	padding: 0.25rem calc(var(--pf-pad) - 0.75rem) 0.875rem;
+	gap: 0.5rem;
+	padding: 1rem var(--pf-pad);
+	margin: -1rem 0;
 	overflow-x: auto;
 	overflow-y: hidden;
 	overscroll-behavior-x: contain;
 	scroll-padding: 0 var(--pf-pad);
-	scroll-snap-type: x proximity;
 	scrollbar-width: none;
 }
 
@@ -430,37 +378,62 @@
 	display: none;
 }
 
-.pf-row-track > * {
-	scroll-snap-align: start;
+.pf-row-arrow {
+	position: absolute;
+	top: 0.25rem;
+	bottom: 0.25rem;
+	z-index: 5;
+	width: calc(var(--pf-pad) - 0.25rem);
+	display: grid;
+	place-items: center;
+	color: #ffffff;
+	background: rgb(10 9 13 / 0.55);
+	backdrop-filter: blur(6px);
+	opacity: 0;
+	transition: opacity 200ms ease, background-color 200ms ease;
 }
 
-/* Tarjeta estilo Spotify: se ilumina el fondo y aparece el play; nada cambia de tamaño. */
+.pf-row-arrow.is-left {
+	left: 0;
+}
+
+.pf-row-arrow.is-right {
+	right: 0;
+}
+
+.pf-row-frame:hover .pf-row-arrow {
+	opacity: 1;
+}
+
+.pf-row-arrow:hover {
+	background: rgb(10 9 13 / 0.8);
+}
+
+/* Tarjeta ancha (16:9) que crece al pasar el mouse. */
 .pf-card {
 	position: relative;
 	flex: 0 0 auto;
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-	width: clamp(12rem, 15vw, 15.5rem);
-	padding: 0.75rem;
-	border-radius: var(--radius-lg, 0.75rem);
+	width: clamp(11rem, 14.5vw, 15rem);
 	text-align: left;
-	transition: background-color 200ms ease;
+	border-radius: 0.375rem;
+	transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	transform-origin: center;
 }
 
 .pf-card:hover,
 .pf-card:focus-visible {
-	background: rgb(255 255 255 / 0.07);
+	z-index: 3;
+	transform: scale(1.06);
+	box-shadow: 0 14px 30px rgb(0 0 0 / 0.55);
 }
 
 .pf-card-art {
 	position: relative;
 	display: block;
 	aspect-ratio: 16 / 9;
-	border-radius: var(--radius-md, 0.5rem);
+	border-radius: 0.375rem;
 	overflow: hidden;
-	background: var(--surface-3);
-	box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+	background: rgb(255 255 255 / 0.06);
 }
 
 .pf-card-art img {
@@ -469,82 +442,102 @@
 	object-fit: cover;
 }
 
-.pf-card-play {
+.pf-card-shade {
 	position: absolute;
-	right: 0.5rem;
+	inset: 0;
+	background: linear-gradient(0deg, rgb(0 0 0 / 0.85) 0%, transparent 55%);
+}
+
+.pf-card-title {
+	position: absolute;
+	left: 0.625rem;
+	right: 0.625rem;
 	bottom: 0.5rem;
-	display: grid;
-	place-items: center;
-	width: 2.5rem;
-	height: 2.5rem;
-	border-radius: 999px;
-	background: var(--pf-red);
-	color: #ffffff;
-	box-shadow: 0 8px 16px rgb(0 0 0 / 0.45);
-	opacity: 0;
-	transform: translateY(0.5rem);
-	transition: opacity 200ms ease, transform 200ms ease, background-color 150ms ease;
-}
-
-.pf-card:hover .pf-card-play,
-.pf-card:focus-visible .pf-card-play {
-	opacity: 1;
-	transform: none;
-}
-
-.pf-card-play:hover {
-	background: #f6121d;
-	transform: scale(1.06) !important;
-}
-
-.pf-card-name {
-	margin-top: 0.4rem;
 	font-size: 0.9375rem;
-	font-weight: 650;
-	white-space: nowrap;
+	font-weight: 700;
+	line-height: 1.15;
+	text-shadow: 0 1px 4px rgb(0 0 0 / 0.8);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
 	overflow: hidden;
-	text-overflow: ellipsis;
 }
 
-.pf-card-sub {
+/* El play y los datos aparecen ADENTRO de la tarjeta (antes colgaban abajo y se cortaban). */
+.pf-card-info {
+	position: absolute;
+	left: 0.625rem;
+	right: 0.625rem;
+	bottom: 0.5rem;
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-	font-size: 0.8125rem;
-	color: var(--text-tertiary);
+	opacity: 0;
+	transform: translateY(0.375rem);
+	pointer-events: none;
+	transition: opacity 200ms ease, transform 200ms ease;
 }
 
-.pf-card-sub .pf-meta-score {
-	color: #46d369;
+.pf-card:hover .pf-card-info,
+.pf-card:focus-visible .pf-card-info {
+	opacity: 1;
+	transform: none;
+	pointer-events: auto;
 }
 
-/* Top 10: número grande con borde y el póster pegado; se ilumina como las demás. */
+/* Al aparecer los datos, el título sube para hacerles lugar. */
+.pf-card-title {
+	transition: transform 200ms ease;
+}
+
+.pf-card:hover .pf-card-title,
+.pf-card:focus-visible .pf-card-title {
+	transform: translateY(-2rem);
+}
+
+.pf-card-play {
+	display: grid;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	border-radius: 999px;
+	background: #e50914;
+	color: #ffffff;
+}
+
+.pf-card-meta {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	font-size: 0.75rem;
+	color: rgb(255 255 255 / 0.75);
+}
+
+/* Top 10: número gigante con borde y el póster pegado. */
 .pf-top {
 	position: relative;
 	flex: 0 0 auto;
 	display: flex;
 	align-items: flex-end;
-	width: clamp(11rem, 14vw, 13.5rem);
-	height: clamp(9.5rem, 12vw, 11.5rem);
-	padding: 0.5rem 0.75rem;
-	border-radius: var(--radius-lg, 0.75rem);
-	transition: background-color 200ms ease;
+	width: clamp(11rem, 15vw, 14rem);
+	height: clamp(9rem, 12vw, 11.5rem);
+	transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .pf-top:hover,
 .pf-top:focus-visible {
-	background: rgb(255 255 255 / 0.07);
+	transform: scale(1.05);
 }
 
 .pf-top-number {
-	flex: 0 0 50%;
-	font-size: clamp(6rem, 9vw, 9rem);
+	flex: 0 0 52%;
+	font-size: clamp(7rem, 10vw, 10rem);
 	font-weight: 900;
 	line-height: 0.78;
 	letter-spacing: -0.08em;
 	text-align: right;
 	color: transparent;
-	-webkit-text-stroke: 3px rgb(255 255 255 / 0.5);
+	-webkit-text-stroke: 3px rgb(255 255 255 / 0.55);
 	margin-right: -0.75rem;
 	user-select: none;
 }
@@ -554,7 +547,7 @@
 	height: 100%;
 	aspect-ratio: 2 / 3;
 	object-fit: cover;
-	border-radius: var(--radius-md, 0.5rem);
+	border-radius: 0.3rem;
 	box-shadow: -8px 0 16px rgb(0 0 0 / 0.5);
 }
 
@@ -564,10 +557,11 @@
 	display: flex;
 	width: 22rem;
 	height: 8.5rem;
-	border-radius: var(--radius-lg, 0.75rem);
+	border-radius: 0.5rem;
 	overflow: hidden;
 	background: rgb(255 255 255 / 0.05);
-	border: 1px solid rgb(255 255 255 / 0.06);
+	border: 1px solid rgb(255 255 255 / 0.08);
+	backdrop-filter: blur(8px);
 }
 
 .pf-room.is-watching {
@@ -577,7 +571,7 @@
 .pf-room-art {
 	position: relative;
 	flex: 0 0 5.75rem;
-	background: #232326;
+	background: rgb(255 255 255 / 0.06);
 }
 
 .pf-room-art img {
@@ -646,19 +640,14 @@
 /* ------------------------------------------------------------ resultados --- */
 
 .pf-results {
-	padding: 0 0 1rem;
-}
-
-.pf-results .pf-row-title {
-	padding: 0 var(--pf-pad);
-	margin-bottom: 0.5rem;
+	padding: 5.5rem 0 1rem;
 }
 
 .pf-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
-	gap: 0.25rem;
-	padding: 0 calc(var(--pf-pad) - 0.75rem);
+	grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+	gap: 2.5rem 0.5rem;
+	padding: 0 var(--pf-pad);
 }
 
 .pf-grid .pf-card {
@@ -669,8 +658,8 @@
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-	padding: 2rem var(--pf-pad) 0;
-	color: var(--text-tertiary);
+	padding: 6rem var(--pf-pad) 0;
+	color: rgb(255 255 255 / 0.6);
 }
 
 .pf-hint.is-error {
@@ -678,9 +667,9 @@
 }
 
 .pf-credit {
-	padding: 1rem var(--pf-pad) 1.5rem;
+	padding: 1rem var(--pf-pad) 2rem;
 	font-size: 0.75rem;
-	color: rgb(255 255 255 / 0.3);
+	color: rgb(255 255 255 / 0.35);
 }
 
 /* --------------------------------------------------------------- detalle --- */
@@ -694,16 +683,18 @@
 	align-items: flex-start;
 	padding: 3rem 1rem;
 	overflow-y: auto;
-	background: rgb(0 0 0 / 0.7);
+	background: rgb(0 0 0 / 0.55);
+	backdrop-filter: blur(6px);
 	animation: pf-fade 200ms ease;
 }
 
 .pf-modal-card {
 	width: min(53rem, 100%);
-	border-radius: var(--radius-2xl, 1.25rem);
+	border-radius: 0.75rem;
 	overflow: hidden;
-	background: #141318;
-	border: 1px solid var(--line);
+	background: rgb(18 17 22 / 0.86);
+	backdrop-filter: blur(24px) saturate(1.1);
+	border: 1px solid rgb(255 255 255 / 0.08);
 	box-shadow: 0 30px 80px rgb(0 0 0 / 0.75);
 	animation: pf-rise 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -724,7 +715,7 @@
 .pf-modal-shade {
 	position: absolute;
 	inset: 0;
-	background: linear-gradient(0deg, #141318 0%, rgb(20 19 24 / 0.5) 30%, transparent 60%);
+	background: linear-gradient(0deg, rgb(18 17 22 / 0.95) 0%, rgb(18 17 22 / 0.4) 35%, transparent 65%);
 }
 
 .pf-modal-close {
@@ -736,7 +727,7 @@
 	width: 2.25rem;
 	height: 2.25rem;
 	border-radius: 999px;
-	background: #181818;
+	background: rgb(18 17 22 / 0.8);
 	color: #ffffff;
 }
 

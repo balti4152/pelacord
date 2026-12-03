@@ -104,15 +104,16 @@ function step(now: number): void {
 	ceiling = Math.max(energy, ceiling + (energy - ceiling) * Math.min(1, dt * 0.4));
 	const range = Math.max(0.04, ceiling - floor);
 	const target = Math.min(1, Math.max(0, (energy - floor) / range));
-	level += (target - level) * Math.min(1, dt * 10);
+	level += (target - level) * Math.min(1, dt * 5);
 	// Golpe = subida brusca de los graves (el bombo), mucho mayor que las subidas normales.
 	const flux = Math.max(0, energy - previous);
 	previous = energy;
 	average += (energy - average) * Math.min(1, dt * 1.5);
 	fluxAverage += (flux - fluxAverage) * Math.min(1, dt * 2);
-	if (flux > fluxAverage * 2.4 + range * 0.06 && energy > floor + range * 0.45 && now - lastBeat > 240) {
+	// Umbrales altos a proposito: sólo los golpes fuertes (bombo marcado) disparan, no cada sonido.
+	if (flux > fluxAverage * 3.4 + range * 0.12 && energy > floor + range * 0.62 && now - lastBeat > 330) {
 		lastBeat = now;
-		beat = Math.min(1, 0.6 + (flux / range) * 1.5);
+		beat = Math.min(1, 0.5 + (flux / range) * 1.2);
 	} else {
 		beat *= Math.exp(-dt * 7);
 	}

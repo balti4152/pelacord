@@ -2258,7 +2258,8 @@ async function resolveAudioUrl(target) {
 	const value = String(target || '').trim();
 	if (!value) return null;
 	const url = /^https?:/i.test(value) ? value : `https://www.youtube.com/watch?v=${value}`;
-	const format = 'bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
+	// Opus (webm) primero: es la mejor calidad que da YouTube (~160 kbps); m4a (AAC 128) de respaldo.
+	const format = 'bestaudio[acodec=opus][protocol=https]/bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
 	const base = ['-4', '-f', format, '--dump-single-json', '--no-playlist', '--no-warnings', url];
 	// Primero con el cliente por defecto. Si YouTube lo rechaza (pasa cuando cambian las reglas y
 	// sale 403), se prueba con el cliente "android_vr", que es el que quedó funcionando cuando el

@@ -73,9 +73,27 @@ export function MoviePlayer({tv}: {tv?: {host: HTMLElement; volume: number; onSt
 	}, []);
 	/** Para que el host pueda leer su posición real sin depender del render. */
 	const positionRef = useRef(0);
-	positionRef.current = position;
 	const pausedRef = useRef(true);
 	pausedRef.current = paused;
+	// Cuándo se leyó esa posición: el reproductor la informa cada ~2 s, así que entre lecturas se
+	// estima (posición + lo que pasó). Antes se usaba la lectura vieja tal cual: el host mandaba a la
+	// sala un tiempo hasta 2 s atrasado y el video se corregía solo, saltando para atrás cada rato.
+	const positionAtRef = useRef(Date.now());
+	if (positionRef.current !== position) {
+		positionRef.current = position;
+		positionAtRef.current = Date.now();
+	}
+	/** Por dónde va MI video ahora (en milisegundos). */
+	const livePositionMs = useCallback(() => {
+		const base = positionRef.current * 1000;
+		return pausedRef.current ? base : base + Math.min(5000, Date.now() - positionAtRef.current);
+	}, []);
+	/** Cuándo mandó el host su última posición: ese eco no se corrige (es su propio tiempo). */
+	const selfSyncAt = useRef(0);
+	const hostSyncNow = useCallback(() => {
+		selfSyncAt.current = Date.now();
+		movieHostSync(livePositionMs(), pausedRef.current);
+	}, [livePositionMs, movieHostSync]);
 	/** Cuándo me llegó la versión actual de la sala, y con qué `updatedAt` (ver el efecto de seguimiento). */
 	const roomArrivedAt = useRef(Date.now());
 	const roomStampRef = useRef(0);
@@ -113,10 +131,10 @@ export function MoviePlayer({tv}: {tv?: {host: HTMLElement; volume: number; onSt
 			// MILISEGUNDOS: sin el *1000 la sala decía "60 ms" con el video en el segundo 60 y el
 			// invitado quedaba clavado al principio.
 			if (isHost) {
-				setTimeout(() => movieHostSync(positionRef.current * 1000, pausedRef.current), 400);
+				setTimeout(hostSyncNow, 400);
 			}
 		},
-		[isHost, movieCommand, movieHostSync, send],
+		[hostSyncNow, isHost, movieCommand, send],
 	);
 
 	// El <webview> se crea una sola vez por película (cambiarle el src lo recargaría).
@@ -198,40 +216,40 @@ export function MoviePlayer({tv}: {tv?: {host: HTMLElement; volume: number; onSt
 		// El host también sigue a la sala: así las órdenes de los demás (pausa, adelantar desde la
 		// tele del mundo) le llegan a SU reproductor, que es el que manda el tiempo.
 		if (!room) return;
+		// La llegada de esta versión se anota ACÁ, antes de usarla (antes lo hacía otro efecto que
+		// corría después: se calculaba con la hora de la versión anterior y el desvío salía mal).
+		if (room.updatedAt !== roomStampRef.current) {
+			roomStampRef.current = room.updatedAt;
+			roomArrivedAt.current = Date.now();
+		}
 		// Por dónde va la sala, calculado con MI reloj desde que me llegó esta versión (ver
 		// expectedPositionMs): así un desfase de relojes entre las máquinas no lo corre para siempre.
 		const expected = expectedPositionMs(room, roomArrivedAt.current);
-		const drift = positionRef.current * 1000 - expected;
+		const drift = livePositionMs() - expected;
 		if (room.paused !== pausedRef.current) {
 			send(room.paused ? 'pause' : 'play');
 			// Optimista: si no, el host podía reafirmar el estado viejo antes de enterarse.
 			if (ready) setPaused(room.paused);
 			return;
 		}
-		if (Math.abs(drift) > MOVIE_DRIFT_TOLERANCE_MS) {
+		// El host no se corrige con el eco de su propia posición (sí con lo que ordenan los demás).
+		const ownEcho = isHost && Date.now() - selfSyncAt.current < 1500;
+		if (!ownEcho && Math.abs(drift) > MOVIE_DRIFT_TOLERANCE_MS) {
 			send('seek', [Math.round(expected / 1000)]);
+			positionRef.current = expected / 1000;
+			positionAtRef.current = Date.now();
 		}
 		// `ready` va en las dependencias: si el estado de la sala llega antes de que el reproductor
 		// esté listo, el comando se perdería y el invitado quedaría pausado para siempre.
-	}, [isHost, room, room?.updatedAt, room?.paused, room?.positionMs, send, ready]);
-
-	// Cuándo me llegó la versión actual de la sala (para calcular el tiempo sin depender del reloj
-	// del host). Sólo se refresca cuando la sala CAMBIA: las reafirmaciones cada 4 s traen el mismo
-	// `updatedAt`, así el tiempo sigue corriendo solo.
-	useEffect(() => {
-		if (!room) return;
-		if (room.updatedAt === roomStampRef.current) return;
-		roomStampRef.current = room.updatedAt;
-		roomArrivedAt.current = Date.now();
-	}, [room]);
+	}, [isHost, room, room?.updatedAt, room?.paused, room?.positionMs, send, ready, livePositionMs]);
 
 	// El host reafirma su posición cada 4 s (así el que entra tarde se sincroniza enseguida).
 	useEffect(() => {
 		if (!isHost) return;
 		// `positionRef` en SEGUNDOS → la sala en MILISEGUNDOS (ver la nota en `act`).
-		const timer = setInterval(() => movieHostSync(positionRef.current * 1000, pausedRef.current), 4000);
+		const timer = setInterval(hostSyncNow, 4000);
 		return () => clearInterval(timer);
-	}, [isHost, movieHostSync]);
+	}, [isHost, hostSyncNow]);
 
 	// El volumen se aplica apenas el reproductor está listo.
 	useEffect(() => {

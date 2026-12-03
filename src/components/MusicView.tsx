@@ -1,4 +1,4 @@
-import {type CSSProperties, type PointerEvent, useEffect, useRef, useState} from 'react';
+import {type PointerEvent, useEffect, useRef, useState} from 'react';
 import {GripVertical, ListMusic, Loader2, Pause, Play, Plus, Search, SkipForward, Trash2, TriangleAlert, Volume2, VolumeX, X} from 'lucide-react';
 import {SiSpotify} from 'react-icons/si';
 import {type SpotifyPlaylist, type TrackResult, getDesktopTransport} from '@/lib/desktop';
@@ -26,6 +26,41 @@ function formatDuration(seconds: number): string {
 	if (!Number.isFinite(seconds) || seconds <= 0) return '--:--';
 	const total = Math.floor(seconds);
 	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/** Las últimas playlists de Explorar: se muestran al toque mientras llegan las nuevas. */
+const DISCOVER_CACHE_KEY = 'pelacord.music.discover';
+function readDiscoverCache(): SpotifyPlaylist[] {
+	try {
+		const parsed: unknown = JSON.parse(localStorage.getItem(DISCOVER_CACHE_KEY) ?? '[]');
+		return Array.isArray(parsed) ? (parsed as SpotifyPlaylist[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+/** La miniatura de YouTube en alta (1280x720) en vez de la chica (320x180) que trae la búsqueda. */
+function hiResThumb(url: string): string | null {
+	return /i\.ytimg\.com\/vi\//.test(url) ? url.replace(/\/(?:mq|hq|sd)?default\.jpg.*$/, '/maxresdefault.jpg') : null;
+}
+
+/** Portada nítida: prueba la de alta y, si ese video no la tiene, vuelve a la normal. */
+function SharpArt({src, className}: {src: string; className?: string}): JSX.Element {
+	const hi = hiResThumb(src);
+	const [fallback, setFallback] = useState(false);
+	useEffect(() => setFallback(false), [src]);
+	return (
+		<img
+			className={className}
+			src={hi && !fallback ? hi : src}
+			alt=""
+			onError={() => setFallback(true)}
+			// YouTube a veces responde con un gris de 120x90 en lugar de error.
+			onLoad={(event) => {
+				if (hi && !fallback && event.currentTarget.naturalWidth <= 120) setFallback(true);
+			}}
+		/>
+	);
 }
 
 /** Búsquedas de esta sesión: volver a una búsqueda (o borrar una letra y volver) es instantáneo. */
@@ -151,8 +186,9 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 	/** El origen del arrastre, en un ref: el estado de React puede no estar actualizado al soltar. */
 	const dragFromRef = useRef<number | null>(null);
 	/** Playlists destacadas para el buscador (se ven cuando no hay búsqueda). */
-	const [discover, setDiscover] = useState<SpotifyPlaylist[]>([]);
-	const [discoverLoading, setDiscoverLoading] = useState(true);
+	// Se arranca con las últimas que se vieron (guardadas), así nunca aparece vacío mientras se actualiza.
+	const [discover, setDiscover] = useState<SpotifyPlaylist[]>(readDiscoverCache);
+	const [discoverLoading, setDiscoverLoading] = useState(() => readDiscoverCache().length === 0);
 	/** Playlist abierta desde el buscador (se ve igual que en la pestaña de Spotify). */
 	const [openDiscover, setOpenDiscover] = useState<SpotifyPlaylist | null>(null);
 	const spotifyImport = useSpotifyImport();
@@ -213,7 +249,14 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 		void getDesktopTransport()
 			?.spotifyDiscover()
 			.then((result) => {
-				if (alive) setDiscover(result?.playlists ?? []);
+				const playlists = result?.playlists ?? [];
+				if (!alive || playlists.length === 0) return;
+				setDiscover(playlists);
+				try {
+					localStorage.setItem(DISCOVER_CACHE_KEY, JSON.stringify(playlists));
+				} catch {
+					// sin espacio: se ignora
+				}
 			})
 			.catch(() => {})
 			.finally(() => {
@@ -299,32 +342,45 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 						{spotifyImport.notice ? <p className="spotify-notice">{spotifyImport.notice}</p> : null}
 						{!query.trim() ? (
 							<>
-								<p className="settings-hint">
-									{inVoice ? (
-										<>
-											Buscá algo y dale play: se reproduce para <strong>todos</strong> los que estén en el canal.
-										</>
-									) : (
-										<>Buscá algo y dale play. Si entrás a un canal de voz, suena para <strong>todos</strong> los del canal.</>
-									)}
-								</p>
-								{discoverLoading ? (
+								{discoverLoading && discover.length === 0 ? (
 									<p className="settings-hint">
 										<Loader2 size={16} className="music-spin" /> Buscando playlists de Spotify…
 									</p>
 								) : null}
 								{discover.length > 0 ? (
 									<>
-										<span className="music-grid-title">
-											<SiSpotify size={15} color={SPOTIFY_GREEN} /> Playlists para escuchar
-										</span>
-										<div className="music-grid">
-											{discover.map((playlist, index) => (
+										<h2 className="music-grid-title">Para escuchar ahora</h2>
+										<div className="music-shortcuts">
+											{discover.slice(0, 6).map((playlist) => (
+												<button
+													key={playlist.id}
+													type="button"
+													className="music-shortcut"
+													title={`Ver las canciones de "${playlist.name}"`}
+													onClick={() => setOpenDiscover(playlist)}>
+													{playlist.image ? (
+														<img src={playlist.image} alt="" loading="lazy" />
+													) : (
+														<span className="music-shortcut-fallback"><SiSpotify size={22} color="#ffffff" /></span>
+													)}
+													<span className="music-shortcut-name">{playlist.name}</span>
+													<span className="music-card-play" aria-hidden="true">
+														<Play size={16} fill="currentColor" />
+													</span>
+												</button>
+											))}
+										</div>
+										{discover.length > 6 ? (
+											<>
+												<h2 className="music-grid-title">
+													<SiSpotify size={16} color={SPOTIFY_GREEN} /> Playlists de Spotify
+												</h2>
+												<div className="music-grid">
+													{discover.slice(6).map((playlist) => (
 												<button
 													key={playlist.id}
 													type="button"
 													className="music-card"
-													style={{'--card-hue': String((index * 47) % 360)} as CSSProperties}
 													title={`Ver las canciones de "${playlist.name}"`}
 													onClick={() => setOpenDiscover(playlist)}>
 													<span className="music-card-art">
@@ -342,8 +398,10 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 													</span>
 													<span className="music-card-sub">{playlist.owner || 'Spotify'}</span>
 												</button>
-											))}
-										</div>
+													))}
+												</div>
+											</>
+										) : null}
 									</>
 								) : null}
 							</>
@@ -392,37 +450,50 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 				) : null}
 				{tab === 'queue' ? (
 					<>
-						{current ? (
-							<div
-								className={`music-now${current.thumbnail ? ' has-image' : ''}`}
-								style={
-									current.thumbnail
-										? ({'--music-now-image': `url("${current.thumbnail}")`} as CSSProperties)
-										: undefined
-								}>
-								<span className="music-now-label">{inVoice ? 'Suena ahora para todos' : 'Suena ahora'}</span>
-								<span className="music-now-title">{current.title}</span>
-								<span className="music-now-sub">
-									{current.author} · la puso {current.addedBy}
-								</span>
-							</div>
-						) : (
-							<p className="settings-hint">No hay nada sonando. Buscá algo y dale play.</p>
-						)}
-						{musicState.queue.length > 0 ? (
+						<div className="music-queue-layout">
+						<aside className="music-queue-now">
+							{current ? (
+								<>
+									<div className="music-queue-art">
+										{current.thumbnail ? <SharpArt src={current.thumbnail} /> : <ListMusic size={48} />}
+									</div>
+									<span className="music-queue-label">{inVoice ? 'Suena ahora para todos' : 'Suena ahora'}</span>
+									<span className="music-queue-title">{current.title}</span>
+									<span className="music-queue-sub">{current.author}</span>
+									<span className="music-queue-by">La puso {current.addedBy}</span>
+								</>
+							) : (
+								<div className="music-queue-empty">
+									<ListMusic size={40} />
+									<span>No hay nada sonando</span>
+									<button type="button" className="music-clear" onClick={() => setTab('search')}>
+										<Search size={15} /> Buscar música
+									</button>
+								</div>
+							)}
+						</aside>
+						<section className="music-queue-list">
 							<div className="music-queue-head">
-								<span>{musicState.queue.length} en la cola · arrastrá para cambiar el orden</span>
-								<button
-									type="button"
-									className="music-clear"
-									title="Vaciar la cola (lo que está sonando sigue)"
-									onClick={() => {
-										if (window.confirm('¿Vaciar la cola? Lo que está sonando sigue igual.')) void musicClearQueue();
-									}}>
-									<Trash2 size={15} /> Vaciar cola
-								</button>
+								<div>
+									<h2>A continuación</h2>
+									<span>
+										{musicState.queue.length > 0
+											? `${musicState.queue.length} ${musicState.queue.length === 1 ? 'tema' : 'temas'} · arrastrá para cambiar el orden`
+											: 'La cola está vacía: agregá temas con el + desde Buscar'}
+									</span>
+								</div>
+								{musicState.queue.length > 0 ? (
+									<button
+										type="button"
+										className="music-clear"
+										title="Vaciar la cola (lo que está sonando sigue)"
+										onClick={() => {
+											if (window.confirm('¿Vaciar la cola? Lo que está sonando sigue igual.')) void musicClearQueue();
+										}}>
+										<Trash2 size={15} /> Vaciar
+									</button>
+								) : null}
 							</div>
-						) : null}
 						<ul className="music-list">
 							{musicState.queue.map((track, index) => (
 								<li
@@ -482,6 +553,8 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 								</li>
 							))}
 						</ul>
+						</section>
+						</div>
 					</>
 				) : tab === 'spotify' ? (
 					<SpotifyView onShowQueue={() => setTab('queue')} />

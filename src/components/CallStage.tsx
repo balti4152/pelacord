@@ -1,5 +1,5 @@
 import {type CSSProperties, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {RefreshCw, Square, Volume2, VolumeX} from 'lucide-react';
+import {Square, Volume2, VolumeX} from 'lucide-react';
 import {ColorAvatar, Icon, IconButton} from '@/components/primitives';
 import {
 	useLocalScreen,
@@ -435,15 +435,6 @@ export function CallStage(): JSX.Element | null {
 					title={voice.deafened ? 'Activar audio' : 'Ensordecer y silenciar el micrófono'}
 					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'deafened'})}>
 					<Icon name={voice.deafened ? 'headphonesOff' : 'headphones'} size={22} />
-				</button>
-				<button
-					type="button"
-					className="call-control"
-					aria-label="Reconectar llamada"
-					title="Reconectar llamada"
-					disabled={!remoteCount}
-					onClick={() => void voiceMesh.reconnect()}>
-					<RefreshCw size={20} />
 				</button>
 				<button
 					type="button"
