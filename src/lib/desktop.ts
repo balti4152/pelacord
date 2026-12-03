@@ -107,6 +107,8 @@ interface DesktopTransport {
 	getAccount?(): Promise<{account: Account | null; hasKey: boolean}>;
 	registerAccount?(value: {invite?: string; email: string; username: string; password: string; id?: string; color?: string}): Promise<AccountResult>;
 	loginAccount?(value: {login: string; password: string}): Promise<AccountResult>;
+	/** Ids de las cuentas que existen (null si el servidor no respondió). */
+	accountIds?(): Promise<string[] | null>;
 	logoutAccount?(): Promise<{ok: boolean}>;
 	/** STUN/TURN para la voz y el video (credenciales temporales del servidor). */
 	getIceServers?(): Promise<RTCIceServer[]>;

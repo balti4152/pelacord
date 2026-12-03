@@ -172,7 +172,7 @@ function MusicSkeleton(): JSX.Element {
  * el estilo de Pelacord. Los íconos son de `lucide-react`.
  */
 export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
-	const {state, musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicRemove, musicClearQueue, musicMove, musicSkip, musicSeek, musicTogglePause, musicSetMuted, musicSetVolume} =
+	const {state, musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicRemove, musicClearQueue, musicMove, musicSkip, musicJump, musicSeek, musicTogglePause, musicSetMuted, musicSetVolume} =
 		useStore();
 	const [query, setQuery] = useState('');
 	/** Lo que se busca de verdad: cambia con Enter o después de una pausa larga. */
@@ -533,6 +533,13 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 										setOverIndex(null);
 									}}>
 									<span className="music-row-index">{index + 1}</span>
+									<button
+										type="button"
+										className="music-row-jump"
+										title="Reproducir ahora"
+										onClick={() => void musicJump(index)}>
+										<Play size={15} fill="currentColor" />
+									</button>
 									<img src={track.thumbnail} alt="" loading="lazy" />
 									<span className="music-row-info">
 										<span className="music-row-title" title={track.title}>
@@ -583,10 +590,10 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 					<button
 						type="button"
 						className="music-play"
-						title={musicState.pausedAt ? 'Reanudar' : 'Pausar'}
-						disabled={!current}
-						onClick={() => void musicTogglePause()}>
-						{musicState.pausedAt ? <Play size={18} /> : <Pause size={18} />}
+						title={!current ? 'Reproducir la cola' : musicState.pausedAt ? 'Reanudar' : 'Pausar'}
+						disabled={!current && musicState.queue.length === 0}
+						onClick={() => void (current ? musicTogglePause() : musicSkip())}>
+						{!current || musicState.pausedAt ? <Play size={18} /> : <Pause size={18} />}
 					</button>
 					<button
 						type="button"

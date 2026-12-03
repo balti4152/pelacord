@@ -70,6 +70,8 @@ export type MusicCommand =
 	/** Vacía la cola (lo que está sonando sigue sonando). */
 	| {kind: 'clearQueue'}
 	| {kind: 'remove'; index: number}
+	/** Saltar de una a un tema de la cola (sale de la cola y empieza a sonar). */
+	| {kind: 'jump'; index: number}
 	| {kind: 'move'; from: number; to: number}
 	/** Un peer le pasa su Jam al host (cuando el host arrancó sin nada). */
 	| {kind: 'adopt'; state: MusicState};
@@ -246,8 +248,18 @@ export function applyMusicCommand(state: MusicState, command: MusicCommand, now 
 		const [next, ...rest] = state.queue;
 		return {...changed, playbackId, track: next ?? null, queue: rest, startedAt: next ? now : 0, positionMs: 0, pausedAt: null};
 	}
-	if (command.kind === 'enqueue') return {...changed, queue: appendToQueue(state, command.track)};
-	if (command.kind === 'enqueueMany') return {...changed, queue: [...state.queue, ...command.tracks]};
+	// Si no suena nada, lo que se agrega a la cola arranca solo (no queda la cola quieta sin play).
+	if (command.kind === 'enqueue' || command.kind === 'enqueueMany') {
+		const queue = command.kind === 'enqueue' ? appendToQueue(state, command.track) : [...state.queue, ...command.tracks];
+		if (state.track || queue.length === 0) return {...changed, queue};
+		const [next, ...rest] = queue;
+		return {...changed, playbackId, track: next, queue: rest, startedAt: now, positionMs: 0, pausedAt: null};
+	}
+	if (command.kind === 'jump') {
+		const next = state.queue[command.index];
+		if (!next) return state;
+		return {...changed, playbackId, track: next, queue: removeFromQueue(state, command.index), startedAt: now, positionMs: 0, pausedAt: null};
+	}
 	if (command.kind === 'clearQueue') return {...changed, queue: []};
 	if (command.kind === 'remove') return {...changed, queue: removeFromQueue(state, command.index)};
 	if (command.kind === 'move') return {...changed, queue: moveInQueue(state, command.from, command.to)};

@@ -2031,3 +2031,28 @@ input[type='range'] {
 		margin-bottom: 0;
 	}
 }
+
+/* Play de cada tema de la cola: salta a ese tema de una. */
+.music-row-jump {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 2rem;
+	height: 2rem;
+	border: 0;
+	border-radius: 999px;
+	background: rgb(255 255 255 / 0.08);
+	color: var(--text-primary);
+	cursor: pointer;
+	transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+
+.music-row:hover .music-row-jump,
+.music-row-jump:focus-visible {
+	background: #1ed760;
+	color: #000000;
+}
+
+.music-row-jump:hover {
+	transform: scale(1.08);
+}

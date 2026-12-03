@@ -566,6 +566,12 @@ ipcMain.handle('pelacord:account-register', (_event, value) => startSession('/ac
 
 ipcMain.handle('pelacord:account-login', (_event, value) => startSession('/account/login', {login: value?.login, password: value?.password}));
 
+/** Ids de las cuentas que existen en el servidor (null si no se pudo preguntar). */
+ipcMain.handle('pelacord:account-ids', async () => {
+	const {status, value} = await accountCall('/account/ids', {});
+	return status === 200 && Array.isArray(value.ids) ? value.ids.filter((id) => typeof id === 'string') : null;
+});
+
 ipcMain.handle('pelacord:account-logout', async () => {
 	if (serverConfig.token) await accountCall('/account/logout', {});
 	serverConfig = {...serverConfig, token: '', account: null};

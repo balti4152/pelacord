@@ -297,6 +297,7 @@ export function useMusicJam(
 		musicClearQueue: useCallback(() => sendCommand({kind: 'clearQueue'}), [sendCommand]),
 		musicMove: useCallback((from: number, to: number) => sendCommand({kind: 'move', from, to}), [sendCommand]),
 		musicSkip: useCallback(() => sendCommand({kind: 'skip'}), [sendCommand]),
+		musicJump: useCallback((index: number) => sendCommand({kind: 'jump', index}), [sendCommand]),
 		musicSeek: useCallback((positionMs: number) => sendCommand({kind: 'seek', positionMs}), [sendCommand]),
 		musicTogglePause: useCallback(() => {
 			const channel = voiceRef.current?.channelId ?? solo;

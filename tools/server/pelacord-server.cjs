@@ -553,6 +553,11 @@ const server = http.createServer((req, res) => {
 		if (!account) return sendJson(res, 401, {error: 'Sin sesión'});
 		return sendJson(res, 200, publicAccount(account));
 	}
+	// Los ids de las cuentas que existen: la app borra de "Desconectados" a los que ya no están.
+	if (url.pathname === '/account/ids' && req.method === 'POST') {
+		req.resume();
+		return sendJson(res, 200, {ids: accounts.accounts.map((entry) => entry.id)});
+	}
 	if (url.pathname === '/account/logout' && req.method === 'POST') {
 		const token = tokenOf(req, url);
 		if (token) delete accounts.sessions[hashToken(token)];

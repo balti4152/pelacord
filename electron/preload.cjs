@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('pelacordTransport', {
 	registerAccount: (value) => ipcRenderer.invoke('pelacord:account-register', value),
 	loginAccount: (value) => ipcRenderer.invoke('pelacord:account-login', value),
 	logoutAccount: () => ipcRenderer.invoke('pelacord:account-logout'),
+	accountIds: () => ipcRenderer.invoke('pelacord:account-ids'),
 	getIceServers: () => ipcRenderer.invoke('pelacord:ice-servers'),
 	/** Sube al servidor las imágenes del perfil guardadas en esta PC: {avatar?: url, banner?: url, ...}. */
 	syncProfileAssets: () => ipcRenderer.invoke('pelacord:sync-profile-assets'),

@@ -558,6 +558,7 @@ interface StoreContextValue {
 	musicClearQueue: () => void;
 	musicMove: (from: number, to: number) => void;
 	musicSkip: () => void;
+	musicJump: (index: number) => void;
 	musicSeek: (positionMs: number) => void;
 	musicTogglePause: () => void;
 	/** Silenciar la música de la Jam (sólo para vos) o volver a escucharla. */
@@ -947,6 +948,40 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			.catch(() => {});
 	}
 
+	// Limpia "Desconectados": se olvida de quien ya no tiene cuenta (pruebas viejas, ids de antes
+	// de las cuentas). Se pregunta al abrir y cada 10 minutos.
+	useEffect(() => {
+		let alive = true;
+		const prune = () => {
+			void getDesktopTransport()
+				?.accountIds?.()
+				.then((ids) => {
+					if (!alive) return;
+					// Sin respuesta del servidor igual se sacan las cuentas de prueba obvias.
+					const valid = ids && ids.length > 0 ? new Set(ids) : null;
+					const junk = /^(prueba|user-\d+$)/i;
+					const known = knownMembersRef.current;
+					const kept = Object.fromEntries(
+						Object.entries(known).filter(([id, member]) =>
+							id === meRef.current.id || (valid ? valid.has(id) : !junk.test(member.name ?? '')),
+						),
+					);
+					if (Object.keys(kept).length === Object.keys(known).length) return;
+					knownMembersRef.current = kept;
+					dispatch({type: 'setKnownMembers', knownMembers: kept});
+					applyPresenceRef.current?.();
+				})
+				.catch(() => {});
+		};
+		prune();
+		const timer = setInterval(prune, 10 * 60 * 1000);
+		return () => {
+			alive = false;
+			clearInterval(timer);
+		};
+	}, []);
+	const applyPresenceRef = useRef<(() => void) | null>(null);
+
 	const applyPresence = useCallback(() => {
 		const me = meRef.current;
 		const voice = voiceRef.current;
@@ -1073,6 +1108,8 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		if (membersSig !== last.members) dispatch({type: 'setRemoteMembers', members});
 		presenceSigRef.current = {known: knownSig, voice: voiceSig, members: membersSig};
 	}, []);
+
+	applyPresenceRef.current = applyPresence;
 
 	// Al abrir la app ya se muestran los perfiles guardados (aunque estén desconectados).
 	useEffect(() => {
@@ -1466,7 +1503,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 	const jamParticipants = state.voice.channelId ? (state.voiceMembers[state.voice.channelId] ?? []) : [];
 	const {
 		musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicEnqueueMany, musicRemove, musicClearQueue,
-		musicMove, musicSkip, musicSeek, musicTogglePause,
+		musicMove, musicSkip, musicJump, musicSeek, musicTogglePause,
 	} = useMusicJam(state.me.id, state.voice, jamParticipants.map(({id}) => id), peersRef, voiceRef);
 	const musicSetMuted = useCallback((musicMuted: boolean) => {
 		dispatch({type: 'updateSettings', patch: {musicMuted}});
@@ -1694,6 +1731,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			musicClearQueue,
 			musicMove,
 			musicSkip,
+			musicJump,
 			musicSeek,
 			musicTogglePause,
 			musicSetMuted,
@@ -1732,6 +1770,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			musicClearQueue,
 			musicMove,
 			musicSkip,
+			musicJump,
 			musicSeek,
 			musicTogglePause,
 			musicSetMuted,
