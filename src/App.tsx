@@ -262,6 +262,7 @@ export function App(): JSX.Element {
 				variant="app"
 				// Pelaflix tiñe el fondo de rojo y Música de verde (con fundido).
 				mood={moviesOpen ? 'movies' : musicOpen ? 'music' : null}
+				musicReactive={state.settings.musicReactiveBackground !== false}
 			/>
 			<div className={`app-shell${isDesktop() ? ' is-desktop' : ''}${showMembers ? '' : ' is-members-hidden'}`}>
 				<ChannelSidebar

@@ -1,4 +1,4 @@
-import {type CSSProperties, useEffect, useRef, useState} from 'react';
+import {type CSSProperties, type PointerEvent, useEffect, useRef, useState} from 'react';
 import {GripVertical, ListMusic, Loader2, Pause, Play, Plus, Search, SkipForward, Trash2, TriangleAlert, Volume2, VolumeX, X} from 'lucide-react';
 import {SiSpotify} from 'react-icons/si';
 import {type SpotifyPlaylist, type TrackResult, getDesktopTransport} from '@/lib/desktop';
@@ -40,8 +40,16 @@ function rememberSearch(key: string, results: TrackResult[]): void {
  * Barra de progreso del tema que suena. Va aparte (con su propio reloj) para que el avance de la
  * barra no re-renderice toda la vista de Música cada medio segundo.
  */
-function MusicProgress({state}: {state: MusicState}): JSX.Element | null {
+function MusicProgress({state, onSeek}: {state: MusicState; onSeek: (positionMs: number) => void}): JSX.Element | null {
 	const [, tick] = useState(0);
+	// Mientras se arrastra, la barra muestra adónde vas; el salto se manda al soltar.
+	const [dragging, setDragging] = useState<number | null>(null);
+	// El valor real del arrastre va en una ref: soltar puede llegar antes de que React re-renderice.
+	const drag = useRef<number | null>(null);
+	const setDrag = (value: number | null) => {
+		drag.current = value;
+		setDragging(value);
+	};
 	const paused = Boolean(state.pausedAt);
 	useEffect(() => {
 		if (paused || !state.track) return;
@@ -50,15 +58,57 @@ function MusicProgress({state}: {state: MusicState}): JSX.Element | null {
 	}, [paused, state.track]);
 	if (!state.track) return null;
 	const duration = state.track.duration;
-	const position = Math.min(duration > 0 ? duration : Infinity, currentPositionMs(state) / 1000);
+	const live = Math.min(duration > 0 ? duration : Infinity, currentPositionMs(state) / 1000);
+	const position = dragging ?? live;
 	const percent = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+	const canSeek = duration > 0;
+	const at = (event: PointerEvent<HTMLDivElement>) => {
+		const box = event.currentTarget.getBoundingClientRect();
+		return Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)) * duration;
+	};
+	const label = (seconds: number) => (formatDuration(seconds) === '--:--' ? '0:00' : formatDuration(seconds));
 	return (
-		<div className="music-progress" aria-label="Progreso del tema">
-			<span>{formatDuration(position) === '--:--' ? '0:00' : formatDuration(position)}</span>
-			<div className="music-progress-track">
+		<div className={`music-progress${canSeek ? ' is-seekable' : ''}${dragging !== null ? ' is-dragging' : ''}`}>
+			<span>{label(position)}</span>
+			<div
+				className="music-progress-track"
+				role="slider"
+				tabIndex={canSeek ? 0 : -1}
+				aria-label="Posición del tema"
+				aria-valuemin={0}
+				aria-valuemax={Math.round(duration)}
+				aria-valuenow={Math.round(position)}
+				aria-valuetext={label(position)}
+				onPointerDown={(event) => {
+					if (!canSeek || event.button !== 0) return;
+					try {
+						event.currentTarget.setPointerCapture(event.pointerId);
+					} catch {
+						// sin captura igual funciona mientras el mouse siga sobre la barra
+					}
+					setDrag(at(event));
+				}}
+				onPointerMove={(event) => {
+					if (drag.current !== null) setDrag(at(event));
+				}}
+				onPointerUp={(event) => {
+					if (drag.current === null) return;
+					const target = at(event);
+					setDrag(null);
+					onSeek(target * 1000);
+				}}
+				onPointerCancel={() => setDrag(null)}
+				onKeyDown={(event) => {
+					if (!canSeek) return;
+					const jump = event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : event.key === 'Home' ? -Infinity : null;
+					if (jump === null) return;
+					event.preventDefault();
+					onSeek(Math.max(0, Math.min(duration, live + jump)) * 1000);
+				}}>
 				<div className="music-progress-fill" style={{width: `${percent}%`}} />
+				{canSeek ? <div className="music-progress-thumb" style={{left: `${percent}%`}} /> : null}
 			</div>
-			<span>{formatDuration(duration)}</span>
+			<span>{label(duration)}</span>
 		</div>
 	);
 }
@@ -87,7 +137,7 @@ function MusicSkeleton(): JSX.Element {
  * el estilo de Pelacord. Los íconos son de `lucide-react`.
  */
 export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
-	const {state, musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicRemove, musicClearQueue, musicMove, musicSkip, musicTogglePause, musicSetMuted, musicSetVolume} =
+	const {state, musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicRemove, musicClearQueue, musicMove, musicSkip, musicSeek, musicTogglePause, musicSetMuted, musicSetVolume} =
 		useStore();
 	const [query, setQuery] = useState('');
 	/** Lo que se busca de verdad: cambia con Enter o después de una pausa larga. */
@@ -474,7 +524,7 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 						<SkipForward size={18} />
 					</button>
 				</div>
-				<MusicProgress state={musicState} />
+				<MusicProgress state={musicState} onSeek={musicSeek} />
 				</div>
 				<div className="music-bar-volume">
 					<button

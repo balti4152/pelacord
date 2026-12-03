@@ -160,6 +160,8 @@ export interface Settings {
 	theme: ThemeName;
 	/** Fondo animado de React Bits detrás de la app (apagado: sólo el degradé, no gasta nada). */
 	animatedBackground?: boolean;
+	/** El fondo late con la música también fuera de la sección Música (por defecto sí). */
+	musicReactiveBackground?: boolean;
 	/** Qué fondo, de qué color, a qué velocidad y si reacciona al mouse. */
 	background?: BackgroundSettings;
 	/** Reducción de ruido del navegador para el micrófono (por defecto prendida). */

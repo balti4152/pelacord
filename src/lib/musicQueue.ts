@@ -62,6 +62,8 @@ export type MusicCommand =
 	| {kind: 'play'; track: MusicTrack | null; startAtMs?: number}
 	| {kind: 'pause'; paused: boolean}
 	| {kind: 'skip'}
+	/** Mover la barra de progreso: el mismo tema sigue desde otro segundo (para todos). */
+	| {kind: 'seek'; positionMs: number}
 	| {kind: 'enqueue'; track: MusicTrack}
 	/** Una playlist entera de una sola vez: un solo mensaje y el orden queda garantizado. */
 	| {kind: 'enqueueMany'; tracks: MusicTrack[]}
@@ -231,6 +233,14 @@ export function applyMusicCommand(state: MusicState, command: MusicCommand, now 
 		return command.paused
 			? {...changed, pausedAt: now, positionMs: currentPositionMs(state, now)}
 			: {...changed, pausedAt: null, startedAt: now - state.positionMs};
+	}
+	if (command.kind === 'seek') {
+		if (!state.track) return state;
+		const durationMs = state.track.duration > 0 ? state.track.duration * 1000 : Infinity;
+		const position = Math.max(0, Math.min(command.positionMs, durationMs - 500));
+		return state.pausedAt
+			? {...changed, positionMs: position}
+			: {...changed, startedAt: now - position, positionMs: position};
 	}
 	if (command.kind === 'skip') {
 		const [next, ...rest] = state.queue;

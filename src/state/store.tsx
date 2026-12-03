@@ -558,6 +558,7 @@ interface StoreContextValue {
 	musicClearQueue: () => void;
 	musicMove: (from: number, to: number) => void;
 	musicSkip: () => void;
+	musicSeek: (positionMs: number) => void;
 	musicTogglePause: () => void;
 	/** Silenciar la música de la Jam (sólo para vos) o volver a escucharla. */
 	musicSetMuted: (muted: boolean) => void;
@@ -1465,7 +1466,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 	const jamParticipants = state.voice.channelId ? (state.voiceMembers[state.voice.channelId] ?? []) : [];
 	const {
 		musicState, musicPlayback, musicRetry, musicPlay, musicEnqueue, musicEnqueueMany, musicRemove, musicClearQueue,
-		musicMove, musicSkip, musicTogglePause,
+		musicMove, musicSkip, musicSeek, musicTogglePause,
 	} = useMusicJam(state.me.id, state.voice, jamParticipants.map(({id}) => id), peersRef, voiceRef);
 	const musicSetMuted = useCallback((musicMuted: boolean) => {
 		dispatch({type: 'updateSettings', patch: {musicMuted}});
@@ -1693,6 +1694,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			musicClearQueue,
 			musicMove,
 			musicSkip,
+			musicSeek,
 			musicTogglePause,
 			musicSetMuted,
 			musicSetVolume,
@@ -1730,6 +1732,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			musicClearQueue,
 			musicMove,
 			musicSkip,
+			musicSeek,
 			musicTogglePause,
 			musicSetMuted,
 			musicSetVolume,

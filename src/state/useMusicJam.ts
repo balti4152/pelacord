@@ -253,7 +253,7 @@ export function useMusicJam(
 			const fail = playbackError.current;
 			void audio.play().catch((error) => { if (error.name !== 'AbortError') fail?.(); });
 		}
-	}, [key, channelId, musicState.pausedAt]);
+	}, [key, channelId, musicState.pausedAt, musicState.startedAt, musicState.positionMs]);
 
 	useEffect(() => {
 		if (!channelId || !key) return;
@@ -297,6 +297,7 @@ export function useMusicJam(
 		musicClearQueue: useCallback(() => sendCommand({kind: 'clearQueue'}), [sendCommand]),
 		musicMove: useCallback((from: number, to: number) => sendCommand({kind: 'move', from, to}), [sendCommand]),
 		musicSkip: useCallback(() => sendCommand({kind: 'skip'}), [sendCommand]),
+		musicSeek: useCallback((positionMs: number) => sendCommand({kind: 'seek', positionMs}), [sendCommand]),
 		musicTogglePause: useCallback(() => {
 			const channel = voiceRef.current?.channelId ?? solo;
 			sendCommand({kind: 'pause', paused: !jams.current[channel]?.pausedAt});

@@ -53,6 +53,9 @@ export function loadMusic(url: string, options: {
 	const element = new Audio();
 	audio = element;
 	element.preload = 'auto';
+	// El audio lo sirve el proceso principal en 127.0.0.1 (otro origen). Con CORS (el servidor manda
+	// Access-Control-Allow-Origin: *) el fondo puede "escuchar" una copia para latir al ritmo.
+	element.crossOrigin = 'anonymous';
 	element.volume = muted ? 0 : volume;
 	options.signal.addEventListener('abort', () => { if (audio === element) stopMusic(); }, {once: true});
 	element.addEventListener('loadedmetadata', () => {

@@ -317,6 +317,8 @@ export function SettingsModal({onClose}: {onClose: () => void}): JSX.Element {
 								onBackground={(v) => updateSettings({background: v})}
 								animatedBackground={state.settings.animatedBackground !== false}
 								onAnimatedBackground={(v) => updateSettings({animatedBackground: v})}
+								musicReactive={state.settings.musicReactiveBackground !== false}
+								onMusicReactive={(v) => updateSettings({musicReactiveBackground: v})}
 								onFontScale={(v) => updateSettings({fontScale: v})}
 								onMessageDisplay={(v) => updateSettings({messageDisplay: v})}
 								onShowMembers={(v) => updateSettings({showMembers: v})}
@@ -576,6 +578,8 @@ function AppearanceTab(props: {
 	volume: number;
 	onTheme: (v: ThemeName) => void;
 	animatedBackground: boolean;
+	musicReactive: boolean;
+	onMusicReactive: (value: boolean) => void;
 	onAnimatedBackground: (v: boolean) => void;
 	background: BackgroundSettings;
 	onBackground: (v: BackgroundSettings) => void;
@@ -692,7 +696,11 @@ function AppearanceTab(props: {
 					<input type="checkbox" checked={props.animatedBackground} onChange={(event) => props.onAnimatedBackground(event.target.checked)} />
 					<span>Fondo animado</span>
 				</label>
-				<p className="settings-hint">Si la PC anda lenta, apagalo: queda una luz quieta del color elegido, que no gasta nada.</p>
+				<label className="settings-toggle">
+					<input type="checkbox" checked={props.musicReactive} onChange={(event) => props.onMusicReactive(event.target.checked)} />
+					<span>Al ritmo de la música en toda la app</span>
+				</label>
+				<p className="settings-hint">Si la PC anda lenta, apagá el fondo animado: queda una luz quieta del color elegido, que no gasta nada. En la sección Música el fondo late con la canción siempre; el segundo interruptor hace que siga latiendo en el resto de la app mientras suena algo.</p>
 			</div>
 			<div className="settings-section">
 				<label className="settings-label" htmlFor="font-scale">
