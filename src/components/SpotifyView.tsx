@@ -4,7 +4,6 @@ import {SiSpotify} from 'react-icons/si';
 import {type SpotifyPlaylist, type SpotifyStatus, getDesktopTransport} from '@/lib/desktop';
 import {useSpotifyImport} from '@/lib/spotifyImport';
 import {SpotifyPlaylistDetail} from '@/components/SpotifyPlaylistDetail';
-import {useStore} from '@/state/store';
 
 /** El verde característico de Spotify. */
 export const SPOTIFY_GREEN = '#1ed760';
@@ -49,14 +48,12 @@ function copyText(value: string): boolean {
  * donde sale el sonido de la Jam.
  */
 export function SpotifyView({onShowQueue}: {onShowQueue?: () => void}): JSX.Element {
-	const {state} = useStore();
 	const spotify = useSpotifyImport();
 	const [status, setStatus] = useState<SpotifyStatus | null>(null);
 	const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
 	const [open, setOpen] = useState<SpotifyPlaylist | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [connecting, setConnecting] = useState(false);
-	const inVoice = Boolean(state.voice.channelId);
 	/** Sólo se muestra el paso del panel de Spotify cuando Spotify rechaza la dirección. */
 	const needsRedirect = /redirecc|redirect/i.test(spotify.error);
 
@@ -131,10 +128,6 @@ export function SpotifyView({onShowQueue}: {onShowQueue?: () => void}): JSX.Elem
 	/** El ▶ de una fila: lee la playlist y agrega TODO a la cola, sin abrirla. */
 	async function addAll(playlist: SpotifyPlaylist): Promise<void> {
 		if (spotify.isBusy()) return;
-		if (!inVoice) {
-			spotify.setError('Unite a un canal de voz para agregar canciones a la cola.');
-			return;
-		}
 		spotify.setError('');
 		spotify.setNotice('');
 		try {
@@ -226,7 +219,7 @@ export function SpotifyView({onShowQueue}: {onShowQueue?: () => void}): JSX.Elem
 						</button>
 					</div>
 
-					{!inVoice ? <p className="settings-hint">Unite a un canal de voz para agregar canciones a la cola.</p> : null}
+					
 
 					{playlists.length === 0 && !spotify.error ? (
 						<p className="settings-hint">No tenés playlists en esta cuenta.</p>
@@ -256,8 +249,8 @@ export function SpotifyView({onShowQueue}: {onShowQueue?: () => void}): JSX.Elem
 										<button
 											type="button"
 											className="spotify-play"
-											title={inVoice ? 'Agregar todas a la cola' : 'Unite a un canal de voz primero'}
-											disabled={Boolean(spotify.busy) || !inVoice}
+											title="Agregar todas a la cola"
+											disabled={Boolean(spotify.busy)}
 											onClick={(event) => {
 												// El clic de la fila abre la playlist: este botón agrega todo a la cola.
 												event.stopPropagation();

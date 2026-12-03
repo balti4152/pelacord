@@ -24,21 +24,25 @@ export function useMusicJam(
 	peers: RefObject<Record<string, PeerPresence>>,
 	voiceRef: RefObject<VoiceState>,
 ) {
-	const channelId = voice.channelId;
+	// Fuera de un canal de voz la música suena sólo para vos, en una "sala" propia. Antes todos los
+	// botones de Música quedaban desactivados hasta entrar a un canal y parecía que no andaba.
+	const solo = `solo:${meId}`;
+	const channelId = voice.channelId ?? solo;
 	const session = voiceSessionId(voice.joinedAt);
 	const jams = useRef<Record<string, MusicState>>({});
 	const [musicByChannel, setMusicByChannel] = useState<Record<string, MusicState>>({});
-	const musicState = (channelId ? musicByChannel[channelId] : null) ?? EMPTY_MUSIC_STATE;
-	const host = channelId ? electHost([meId, ...participantIds]) : null;
+	const musicState = musicByChannel[channelId] ?? EMPTY_MUSIC_STATE;
+	const host = voice.channelId ? electHost([meId, ...participantIds]) : meId;
 	const rosterKey = [...participantIds].sort().join(',');
 	const serial = useRef(0);
 	const accepted = useRef(new Map<string, {from: string; session?: string; serial?: number; time: number}>());
 
 	const hostFor = useCallback((channel: string) => {
+		if (channel === solo) return meId;
 		const ids = Object.values(peers.current ?? {}).filter((peer) => peer.channelId === channel).map((peer) => peer.id);
 		if (voiceRef.current?.channelId === channel) ids.push(meId);
 		return electHost(ids);
-	}, [meId, peers, voiceRef]);
+	}, [meId, peers, solo, voiceRef]);
 
 	const setJam = useCallback((channel: string, next: MusicState) => {
 		jams.current = {...jams.current, [channel]: next};
@@ -86,14 +90,13 @@ export function useMusicJam(
 
 	const sendCommand = useCallback((command: MusicCommand) => {
 		const current = voiceRef.current;
-		if (!current?.channelId) return;
-		const channel = current.channelId;
+		const channel = current?.channelId ?? solo;
 		const leader = hostFor(channel);
 		if (leader === meId) applyCommand(channel, command);
-		else if (leader) getDesktopTransport()?.sendCommand(leader, {
+		else if (leader && current) getDesktopTransport()?.sendCommand(leader, {
 			kind: 'music', channelId: channel, voiceSession: voiceSessionId(current.joinedAt), command,
 		});
-	}, [applyCommand, hostFor, meId, voiceRef]);
+	}, [applyCommand, hostFor, meId, solo, voiceRef]);
 
 	useEffect(() => {
 		const transport = getDesktopTransport();
@@ -137,15 +140,16 @@ export function useMusicJam(
 	useEffect(() => {
 		const left = previousChannel.current;
 		previousChannel.current = channelId;
-		if (!left || left === channelId || hostFor(left)) return;
+		// Al entrar a un canal, lo que sonaba sólo para vos se pausa (sigue ahí cuando salgas).
+		if (!left || left === channelId || (left !== solo && hostFor(left))) return;
 		const previous = jams.current[left];
 		if (previous?.track && !previous.pausedAt) {
 			setJam(left, {...previous, pausedAt: Date.now(), positionMs: currentPositionMs(previous)});
 		}
-	}, [channelId, hostFor, setJam]);
+	}, [channelId, hostFor, setJam, solo]);
 
 	useEffect(() => {
-		if (!channelId || !host) return;
+		if (!voice.channelId || !host) return;
 		const state = jams.current[channelId];
 		if (host !== meId) {
 			if (state && state.hostId !== host) offerJam(channelId, host, state);
@@ -158,7 +162,7 @@ export function useMusicJam(
 		announce();
 		const timer = setInterval(announce, 3500);
 		return () => clearInterval(timer);
-	}, [broadcastJam, channelId, host, meId, offerJam, rosterKey, session]);
+	}, [broadcastJam, channelId, host, meId, offerJam, rosterKey, session, voice.channelId]);
 
 	const track = musicState.track;
 	const playbackId = musicState.playbackId;
@@ -294,8 +298,8 @@ export function useMusicJam(
 		musicMove: useCallback((from: number, to: number) => sendCommand({kind: 'move', from, to}), [sendCommand]),
 		musicSkip: useCallback(() => sendCommand({kind: 'skip'}), [sendCommand]),
 		musicTogglePause: useCallback(() => {
-			const channel = voiceRef.current?.channelId;
-			if (channel) sendCommand({kind: 'pause', paused: !jams.current[channel]?.pausedAt});
-		}, [sendCommand, voiceRef]),
+			const channel = voiceRef.current?.channelId ?? solo;
+			sendCommand({kind: 'pause', paused: !jams.current[channel]?.pausedAt});
+		}, [sendCommand, solo, voiceRef]),
 	};
 }

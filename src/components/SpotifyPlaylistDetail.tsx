@@ -79,17 +79,16 @@ export function SpotifyPlaylistDetail({
 				<button
 					type="button"
 					className="spotify-play"
-					title={inVoice ? 'Agregar todas a la cola' : 'Unite a un canal de voz primero'}
-					disabled={Boolean(spotify.busy) || !inVoice || tracks.length === 0}
+					title="Agregar todas a la cola"
+					disabled={Boolean(spotify.busy) || tracks.length === 0}
 					onClick={() => {
-						if (!spotify.isBusy() && inVoice) void spotify.importTracks(tracks, playlist.id);
+						if (!spotify.isBusy()) void spotify.importTracks(tracks, playlist.id);
 					}}>
 					{spotify.busy === playlist.id ? <Loader2 size={16} className="music-spin" /> : <Play size={16} />}
 				</button>
 			</div>
 
-			{!inVoice ? <p className="settings-hint">Unite a un canal de voz para escuchar la música.</p> : null}
-
+			
 			{loading ? (
 				<p className="settings-hint">
 					<Loader2 size={16} className="music-spin" /> Trayendo las canciones… (las de otra cuenta tardan unos
@@ -147,15 +146,15 @@ export function SpotifyPlaylistDetail({
 							type="button"
 							className="spotify-ghost"
 							title="Agregar a la cola"
-							disabled={Boolean(spotify.busy) || !inVoice}
+							disabled={Boolean(spotify.busy)}
 							onClick={() => void spotify.one(track, 'add')}>
 							<Plus size={15} />
 						</button>
 						<button
 							type="button"
 							className="spotify-play"
-							title={inVoice ? 'Reproducir ahora para todos' : 'Unite a un canal de voz primero'}
-							disabled={Boolean(spotify.busy) || !inVoice}
+							title={inVoice ? 'Reproducir ahora para todos' : 'Reproducir ahora'}
+							disabled={Boolean(spotify.busy)}
 							onClick={() => void spotify.one(track, 'play')}>
 							{spotify.busy === `track:${track.title}` ? <Loader2 size={15} className="music-spin" /> : <Play size={15} />}
 						</button>

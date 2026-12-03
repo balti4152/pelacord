@@ -201,7 +201,7 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 				</button>
 			</header>
 			<div className="music-session" role="status">
-				<span>{voiceChannel ? `Jam en ${voiceChannel.name}` : 'Entrá a un canal de voz para iniciar una Jam'}</span>
+				<span>{voiceChannel ? `Jam en ${voiceChannel.name}` : 'Suena sólo para vos · entrá a un canal de voz para escucharla con el grupo'}</span>
 				{musicPlayback === 'loading' && <span className="music-session-state"><Loader2 size={15} className="music-spin" /> Cargando audio…</span>}
 				{musicPlayback === 'error' && <span className="music-session-state is-error">No se pudo cargar el audio <button type="button" className="button secondary" onClick={musicRetry}>Reintentar</button></span>}
 			</div>
@@ -255,7 +255,7 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 											Buscá algo y dale play: se reproduce para <strong>todos</strong> los que estén en el canal.
 										</>
 									) : (
-										<>Unite a un canal de voz para escuchar y controlar la música con el grupo.</>
+										<>Buscá algo y dale play. Si entrás a un canal de voz, suena para <strong>todos</strong> los del canal.</>
 									)}
 								</p>
 								{discoverLoading ? (
@@ -307,9 +307,9 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 								<li
 									key={track.id}
 									className={`music-row${current?.id === track.id ? ' is-playing' : ''}`}
-									title={inVoice ? 'Doble click para reproducir para todos' : undefined}
+									title={inVoice ? 'Doble click para reproducir para todos' : 'Doble click para reproducir'}
 									onDoubleClick={() => {
-										if (inVoice) void musicPlay(toMusicTrack(track, state.me.name));
+										void musicPlay(toMusicTrack(track, state.me.name));
 									}}>
 									{track.thumbnail ? <img src={track.thumbnail} alt="" loading="lazy" /> : <span className="music-artwork"><ListMusic size={17} /></span>}
 									<span className="music-row-info">
@@ -324,8 +324,7 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 									<button
 										type="button"
 										className="music-row-action"
-										title="Reproducir para todos"
-										disabled={!inVoice}
+										title={inVoice ? 'Reproducir para todos' : 'Reproducir'}
 										onClick={() => void musicPlay(toMusicTrack(track, state.me.name))}>
 										<Play size={16} />
 									</button>
@@ -333,7 +332,6 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 										type="button"
 										className="music-row-action"
 										title="Agregar a la cola"
-										disabled={!inVoice}
 										onClick={() => void musicEnqueue(toMusicTrack(track, state.me.name))}>
 										<Plus size={16} />
 									</button>
@@ -352,7 +350,7 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 										? ({'--music-now-image': `url("${current.thumbnail}")`} as CSSProperties)
 										: undefined
 								}>
-								<span className="music-now-label">Suena ahora para todos</span>
+								<span className="music-now-label">{inVoice ? 'Suena ahora para todos' : 'Suena ahora'}</span>
 								<span className="music-now-title">{current.title}</span>
 								<span className="music-now-sub">
 									{current.author} · la puso {current.addedBy}
@@ -462,16 +460,16 @@ export function MusicView({onClose}: {onClose: () => void}): JSX.Element {
 					<button
 						type="button"
 						className="music-play"
-						title={!inVoice ? 'Unite a un canal de voz para controlar la música' : musicState.pausedAt ? 'Reanudar' : 'Pausar'}
-						disabled={!current || !inVoice}
+						title={musicState.pausedAt ? 'Reanudar' : 'Pausar'}
+						disabled={!current}
 						onClick={() => void musicTogglePause()}>
 						{musicState.pausedAt ? <Play size={18} /> : <Pause size={18} />}
 					</button>
 					<button
 						type="button"
 						className="music-skip"
-						title={!inVoice ? 'Unite a un canal de voz para controlar la música' : 'Siguiente'}
-						disabled={!inVoice || (!current && !musicState.queue.length)}
+						title="Siguiente"
+						disabled={!current && !musicState.queue.length}
 						onClick={() => void musicSkip()}>
 						<SkipForward size={18} />
 					</button>
