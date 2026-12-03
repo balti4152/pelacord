@@ -1,5 +1,5 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
-import {ChevronLeft, ChevronRight, Info, Loader2, Play, Search, Star, Users, X} from 'lucide-react';
+import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {ChevronLeft, ChevronRight, Clapperboard, Info, Loader2, Play, Search, Star, Users, X} from 'lucide-react';
 import {type TmdbMovie, type TmdbRow, getDesktopTransport} from '@/lib/desktop';
 import {roomLabel} from '@/lib/movieRooms';
 import {ColorAvatar} from '@/components/primitives';
@@ -32,26 +32,50 @@ function Meta({movie}: {movie: TmdbMovie}): JSX.Element {
 	);
 }
 
-/** Fila que se desliza de costado con flechas (como las de Netflix). */
-function Row({title, children}: {title: string; children: React.ReactNode}): JSX.Element {
+/**
+ * Fila que se desliza de costado (estilo Spotify): título con las flechas a la derecha.
+ * Las tarjetas ya no se agrandan al pasar el mouse (se cortaban arriba y abajo) y la fila sólo
+ * scrollea de costado: la rueda del mouse sigue moviendo la página.
+ */
+function Row({title, children}: {title: string; children: ReactNode}): JSX.Element {
 	const trackRef = useRef<HTMLDivElement>(null);
+	const [edges, setEdges] = useState({start: true, end: false});
+	const measure = useCallback(() => {
+		const track = trackRef.current;
+		if (!track) return;
+		const start = track.scrollLeft <= 2;
+		const end = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+		setEdges((prev) => (prev.start === start && prev.end === end ? prev : {start, end}));
+	}, []);
+	useEffect(() => {
+		measure();
+		const track = trackRef.current;
+		if (!track) return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(track);
+		return () => observer.disconnect();
+	}, [measure, children]);
 	const scroll = (direction: number) => {
 		const track = trackRef.current;
 		if (track) track.scrollBy({left: direction * track.clientWidth * 0.85, behavior: 'smooth'});
 	};
 	return (
 		<section className="pf-row">
-			<h2 className="pf-row-title">{title}</h2>
-			<div className="pf-row-frame">
-				<button type="button" className="pf-row-arrow is-left" aria-label="Anteriores" onClick={() => scroll(-1)}>
-					<ChevronLeft size={28} />
-				</button>
-				<div className="pf-row-track" ref={trackRef}>
-					{children}
-				</div>
-				<button type="button" className="pf-row-arrow is-right" aria-label="Siguientes" onClick={() => scroll(1)}>
-					<ChevronRight size={28} />
-				</button>
+			<div className="pf-row-head">
+				<h2 className="pf-row-title">{title}</h2>
+				{edges.start && edges.end ? null : (
+					<div className="pf-row-arrows">
+						<button type="button" className="pf-row-arrow" aria-label="Anteriores" disabled={edges.start} onClick={() => scroll(-1)}>
+							<ChevronLeft size={18} />
+						</button>
+						<button type="button" className="pf-row-arrow" aria-label="Siguientes" disabled={edges.end} onClick={() => scroll(1)}>
+							<ChevronRight size={18} />
+						</button>
+					</div>
+				)}
+			</div>
+			<div className="pf-row-track" ref={trackRef} onScroll={measure}>
+				{children}
 			</div>
 		</section>
 	);
@@ -71,14 +95,11 @@ export function MoviesView({onClose}: {onClose: () => void}): JSX.Element {
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState('');
 	const [query, setQuery] = useState('');
-	const [searchOpen, setSearchOpen] = useState(false);
 	const [results, setResults] = useState<TmdbMovie[] | null>(null);
 	const [searching, setSearching] = useState(false);
 	const [selected, setSelected] = useState<TmdbMovie | null>(null);
-	const [scrolled, setScrolled] = useState(false);
 	const [heroIndex, setHeroIndex] = useState(0);
 	const searchRef = useRef(0);
-	const searchInput = useRef<HTMLInputElement>(null);
 
 	// El catálogo se pide una sola vez.
 	useEffect(() => {
@@ -157,53 +178,52 @@ export function MoviesView({onClose}: {onClose: () => void}): JSX.Element {
 		<button key={movie.id} type="button" className="pf-card" title={movie.title} onClick={() => setSelected(movie)}>
 			<span className="pf-card-art">
 				{movie.backdrop ? <img src={movie.backdrop} alt="" loading="lazy" /> : movie.poster ? <img src={movie.poster} alt="" loading="lazy" /> : null}
-				<span className="pf-card-shade" />
-				<span className="pf-card-title">{movie.title}</span>
+				<span
+					className="pf-card-play"
+					role="presentation"
+					onClick={(event) => {
+						event.stopPropagation();
+						ver(movie);
+					}}>
+					<Play size={18} fill="currentColor" />
+				</span>
 			</span>
-			<span className="pf-card-info">
-				<span className="pf-card-play">
-					<Play size={14} fill="currentColor" />
-				</span>
-				<span className="pf-card-meta">
-					{movie.rating > 0 ? <span className="pf-meta-score"><Star size={11} />{movie.rating.toFixed(1)}</span> : null}
-					<span>{movie.year}</span>
-				</span>
+			<span className="pf-card-name">{movie.title}</span>
+			<span className="pf-card-sub">
+				{movie.rating > 0 ? <span className="pf-meta-score"><Star size={11} />{movie.rating.toFixed(1)}</span> : null}
+				{movie.year ? <span>{movie.year}</span> : null}
+				<span>{movie.mediaType === 'tv' ? 'Serie' : 'Película'}</span>
 			</span>
 		</button>
 	);
 
-	const openSearch = () => {
-		setSearchOpen(true);
-		setTimeout(() => searchInput.current?.focus(), 0);
-	};
-
 	return (
-		<div className="movies-view pf" onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 40)}>
-			<header className={`pf-nav${scrolled || results ? ' is-solid' : ''}`}>
-				<span className="pf-brand">PELAFLIX</span>
-				<nav className="pf-links">
+		<div className="movies-view pf">
+			<header className="pf-header">
+				<span className="pf-brand">
+					<Clapperboard size={18} />
+					Pelaflix
+				</span>
+				<nav className="pf-tabs" aria-label="Pelaflix">
 					<button type="button" className={!results ? 'is-active' : ''} onClick={() => setQuery('')}>Inicio</button>
-					{movieRoomsList.length > 0 ? <span className="pf-live-pill"><span className="pf-live-dot" />{movieRoomsList.length} en vivo</span> : null}
+					<button type="button" className={results ? 'is-active' : ''} onClick={() => document.getElementById('pf-search-input')?.focus()}>Buscar</button>
 				</nav>
-				<div className={`pf-search${searchOpen || query ? ' is-open' : ''}`}>
-					<button type="button" className="pf-icon" onClick={openSearch} aria-label="Buscar">
-						<Search size={19} />
-					</button>
-					<input
-						ref={searchInput}
-						placeholder="Títulos, géneros…"
-						value={query}
-						onChange={(event) => setQuery(event.target.value)}
-						onBlur={() => {
-							if (!query) setSearchOpen(false);
-						}}
-					/>
-					{searching ? <Loader2 size={16} className="music-spin" /> : null}
-				</div>
+				{movieRoomsList.length > 0 ? <span className="pf-live-pill"><span className="pf-live-dot" />{movieRoomsList.length} en vivo</span> : null}
+				<label className="pf-search">
+					<Search size={16} />
+					<input id="pf-search-input" placeholder="Películas y series…" value={query} onChange={(event) => setQuery(event.target.value)} />
+					{searching ? <Loader2 size={15} className="music-spin" /> : query ? (
+						<button type="button" className="pf-search-clear" aria-label="Borrar búsqueda" onClick={() => setQuery('')}>
+							<X size={14} />
+						</button>
+					) : null}
+				</label>
 				<button type="button" className="pf-icon" onClick={onClose} title="Cerrar" aria-label="Cerrar Pelaflix">
-					<X size={20} />
+					<X size={18} />
 				</button>
 			</header>
+
+			<div className="pf-body">
 
 			{results ? (
 				<div className="pf-results">
@@ -300,6 +320,7 @@ export function MoviesView({onClose}: {onClose: () => void}): JSX.Element {
 			)}
 
 			<p className="pf-credit">Datos e imágenes: TMDB</p>
+			</div>
 
 			{selected ? (
 				<div className="pf-modal" onClick={() => setSelected(null)}>

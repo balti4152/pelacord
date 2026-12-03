@@ -1142,8 +1142,20 @@ input[type='range'] {
 
 /* Música más transparente: se ve el fondo verde latiendo detrás (el desenfoque mantiene legible el texto). */
 .app-shell > .music-view.music-view {
+	position: relative;
+	isolation: isolate;
+	background-color: transparent;
+}
+
+/* El vidrio en una capa aparte (un backdrop-filter en el panel encierra a los fixed de adentro). */
+.app-shell > .music-view.music-view::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
 	background-color: rgb(12 11 16 / 0.5);
 	backdrop-filter: blur(14px) saturate(1.1);
+	pointer-events: none;
 }
 
 .music-header {
