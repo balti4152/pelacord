@@ -5,14 +5,11 @@ import {
 	useLocalScreen,
 	useMeshRemotes,
 	useMeshStates,
-	useOutputVolume,
 	useSpeakingIds,
 } from '@/components/RemoteMedia';
 import {SoundboardButton} from '@/components/Soundboard';
 import {ProfilePopover, UserContextMenu, type UserLike, userFromParticipant} from '@/components/UserMenu';
 import {openSharePicker} from '@/lib/sharePicker';
-import {setSoundboardVolume, useSoundboardVolume} from '@/lib/soundboard';
-import {setOutputVolume} from '@/lib/sounds';
 import {setStreamVolume, unwatchStream, useStreamVolumes, useWatchedStreams, watchStream} from '@/lib/streamWatch';
 import {useStore} from '@/state/store';
 import type {VoiceParticipant} from '@/types';
@@ -208,15 +205,15 @@ function VolumeRow({label, value, onChange}: {label: string; value: number; onCh
 }
 
 /**
- * El sonido de la llamada, separado: general, cada transmisión que estás mirando y el soundboard.
- * La voz de cada persona se cambia con click derecho sobre su tarjeta.
+ * Volumen de la TRANSMISIÓN, nada más (cada una que estés mirando). El general está en Ajustes, el
+ * soundboard en su panel, y la voz o el soundboard de cada persona con click derecho sobre ella.
  */
 function StageVolume({streams}: {streams: {id: string; name: string}[]}): JSX.Element {
 	const [open, setOpen] = useState(false);
 	const wrapRef = useRef<HTMLDivElement>(null);
-	const output = useOutputVolume();
 	const streamVolumes = useStreamVolumes();
-	const soundboard = useSoundboardVolume();
+	const none = streams.length === 0;
+	const silent = !none && streams.every((stream) => (streamVolumes[stream.id] ?? 1) <= 0.001);
 	useEffect(() => {
 		if (!open) return;
 		const onPointer = (event: PointerEvent) => {
@@ -225,31 +222,33 @@ function StageVolume({streams}: {streams: {id: string; name: string}[]}): JSX.El
 		document.addEventListener('pointerdown', onPointer, true);
 		return () => document.removeEventListener('pointerdown', onPointer, true);
 	}, [open]);
+	useEffect(() => {
+		if (none) setOpen(false);
+	}, [none]);
 	return (
 		<div className="stage-volume" ref={wrapRef}>
 			<button
 				type="button"
 				className={`stage-tool${open ? ' is-active' : ''}`}
-				title="Volumen"
-				aria-label="Volumen"
+				disabled={none}
+				title={none ? 'Volumen de la transmisión (no estás mirando ninguna)' : 'Volumen de la transmisión'}
+				aria-label="Volumen de la transmisión"
 				aria-expanded={open}
 				onClick={() => setOpen((value) => !value)}>
-				{output <= 0.001 ? <VolumeX size={22} /> : <Volume2 size={22} />}
+				{silent ? <VolumeX size={22} /> : <Volume2 size={22} />}
 			</button>
 			{open ? (
 				<div className="stage-volume-pop">
-					<div className="stage-volume-title">Volumen</div>
-					<VolumeRow label="General" value={output} onChange={setOutputVolume} />
+					<div className="stage-volume-title">Volumen de la transmisión</div>
 					{streams.map((stream) => (
 						<VolumeRow
 							key={stream.id}
-							label={`Transmisión de ${stream.name}`}
+							label={streams.length > 1 ? stream.name : 'Transmisión'}
 							value={streamVolumes[stream.id] ?? 1}
 							onChange={(value) => setStreamVolume(stream.id, value)}
 						/>
 					))}
-					<VolumeRow label="Soundboard" value={soundboard} onChange={setSoundboardVolume} />
-					<p className="stage-volume-hint">La voz de cada uno: click derecho en su tarjeta.</p>
+					<p className="stage-volume-hint">Sólo cambia el sonido de la transmisión. La voz y el soundboard de cada uno: click derecho sobre esa persona.</p>
 				</div>
 			) : null}
 		</div>
@@ -389,6 +388,18 @@ export function CallStage(): JSX.Element | null {
 		.filter((participant) => participant.id !== state.me.id && participant.sharing && watched.includes(participant.id))
 		.map((participant) => ({id: participant.id, name: participant.name}));
 
+	// Lo que estoy mirando (incluida mi propia vista previa).
+	const watchingAny = roster.some((participant) => participant.sharing && watched.includes(participant.id));
+	function stopWatching(): void {
+		if (expanded && expandedVideo) {
+			unwatchStream(expanded.id);
+			setExpandedId(null);
+			return;
+		}
+		for (const participant of roster) if (watched.includes(participant.id)) unwatchStream(participant.id);
+		setExpandedId(null);
+	}
+
 	function toggleFullscreen(): void {
 		const element = stageRef.current ?? document.documentElement;
 		if (document.fullscreenElement) void document.exitFullscreen();
@@ -454,19 +465,6 @@ export function CallStage(): JSX.Element | null {
 							<span className="stage-quality-live">EN VIVO</span>
 						</span>
 					) : null}
-					{expandedVideo && expanded ? (
-						<button
-							type="button"
-							className="stage-head-stop"
-							title="Deja de reproducir esta transmisión (imagen y sonido)"
-							onClick={() => {
-								unwatchStream(expanded.id);
-								setExpandedId(null);
-							}}>
-							<Icon name="eyeOff" size={16} />
-							<span>Dejar de ver</span>
-						</button>
-					) : null}
 					{expanded ? <IconButton icon="grid" label="Volver a la grilla" onClick={() => setExpandedId(null)} /> : null}
 					<IconButton icon="chat" label="Volver al chat" onClick={() => dispatch({type: 'minimizeVoice'})} />
 				</div>
@@ -488,18 +486,6 @@ export function CallStage(): JSX.Element | null {
 									) : null}
 								</div>
 							)}
-							{expandedVideo ? (
-								<button
-									type="button"
-									className="stage-stop-watch"
-									onClick={() => {
-										unwatchStream(expanded.id);
-										setExpandedId(null);
-									}}>
-									<Icon name="eyeOff" size={15} />
-									<span>Dejar de ver</span>
-								</button>
-							) : null}
 						</div>
 						<div className={`stage-strip-wrap${hideStrip ? ' is-hidden' : ''}`}>
 							<button
@@ -557,6 +543,18 @@ export function CallStage(): JSX.Element | null {
 						)}
 						<SoundboardButton className="stage-btn" iconSize={22} />
 					</div>
+					{watchingAny ? (
+						<div className="stage-group">
+							<button
+								type="button"
+								className="stage-btn is-stop-watch"
+								title={expandedVideo ? 'Deja de reproducir esta transmisión (imagen y sonido)' : 'Deja de reproducir las transmisiones que estás mirando'}
+								onClick={stopWatching}>
+								<Icon name="eyeOff" size={20} />
+								<span>Dejar de ver</span>
+							</button>
+						</div>
+					) : null}
 					<button type="button" className="stage-leave" title="Desconectar" onClick={() => dispatch({type: 'leaveVoice'})}>
 						<Icon name="phoneOff" size={24} />
 					</button>

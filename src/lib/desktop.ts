@@ -151,6 +151,8 @@ interface DesktopTransport {
 	hasSharedFile?(id: string): Promise<boolean>;
 	/** Soundboard: guarda una copia de un archivo de otro (con el mismo id) y lo sirve a los demás. */
 	cacheSharedFile?(payload: {id: string; name: string; mime: string; data: ArrayBuffer}): Promise<boolean>;
+	/** Soundboard: baja el audio de un link de YouTube (para recortarlo y subirlo). */
+	youtubeSound?(url: string): Promise<{ok: true; name: string; mime: string; data: Uint8Array} | {ok: false; error: string}>;
 	/** Guarda un asset del perfil (avatar o banner, incluido GIF animado) y lo sirve por P2P. */
 	shareProfileAsset(payload: {
 		kind: 'avatar' | 'banner' | 'particle' | 'deco';

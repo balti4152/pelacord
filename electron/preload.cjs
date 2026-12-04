@@ -100,6 +100,7 @@ contextBridge.exposeInMainWorld('pelacordTransport', {
 	shareBuffer: (payload) => ipcRenderer.invoke('pelacord:share-buffer', payload),
 	hasSharedFile: (id) => ipcRenderer.invoke('pelacord:has-shared-file', id),
 	cacheSharedFile: (payload) => ipcRenderer.invoke('pelacord:cache-shared-file', payload),
+	youtubeSound: (url) => ipcRenderer.invoke('pelacord:youtube-sound', url),
 	shareAvatar: (payload) => ipcRenderer.invoke('pelacord:share-avatar', payload),
 	shareProfileAsset: (payload) => ipcRenderer.invoke('pelacord:share-profile-asset', payload),
 	cacheMedia: (payload) => ipcRenderer.invoke('pelacord:cache-media', payload),

@@ -1045,6 +1045,54 @@ function runYtDlp(args, timeoutMs = 60000, onSpawn) {
 	});
 }
 
+/**
+ * Soundboard: baja el audio de un video de YouTube para subirlo como sonido (después se recorta en la
+ * app). Se baja el audio tal cual viene (m4a u opus), sin convertir, y se borra el temporal.
+ */
+ipcMain.handle('pelacord:youtube-sound', async (_event, rawUrl) => {
+	let url;
+	try {
+		url = new URL(String(rawUrl || '').trim());
+	} catch {
+		return {ok: false, error: 'Ese link no es válido.'};
+	}
+	if (!/^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)$/i.test(url.hostname)) {
+		return {ok: false, error: 'Tiene que ser un link de YouTube.'};
+	}
+	const dir = path.join(app.getPath('temp'), `pelacord-sound-${crypto.randomUUID()}`);
+	try {
+		fs.mkdirSync(dir, {recursive: true});
+		const result = await runYtDlp([
+			'--no-playlist',
+			'--no-warnings',
+			'-f', 'bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio',
+			'--max-filesize', '40M',
+			'-o', path.join(dir, 'audio.%(ext)s'),
+			'--print', 'after_move:%(title)s',
+			'--print', 'after_move:filepath',
+			url.toString(),
+		], 240000);
+		if (!result.ok) {
+			const text = String(result.error || '');
+			if (/max-filesize|larger than/i.test(text)) return {ok: false, error: 'Ese video es muy largo (el audio pasa de 40 MB).'};
+			return {ok: false, error: 'No se pudo bajar el audio de ese video.'};
+		}
+		const lines = result.output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+		const filePath = lines.reverse().find((line) => line.startsWith(dir)) ?? fs.readdirSync(dir).map((name) => path.join(dir, name))[0];
+		const title = lines.find((line) => !line.startsWith(dir)) || 'sonido';
+		if (!filePath || !fs.existsSync(filePath)) return {ok: false, error: 'El video no tiene audio para bajar (o es muy largo).'};
+		const ext = path.extname(filePath).slice(1).toLowerCase() || 'm4a';
+		const mime = ext === 'm4a' || ext === 'mp4' ? 'audio/mp4' : ext === 'webm' ? 'audio/webm' : ext === 'opus' ? 'audio/ogg' : 'audio/mpeg';
+		const safeTitle = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 80);
+		return {ok: true, name: `${safeTitle}.${ext}`, mime, data: fs.readFileSync(filePath)};
+	} catch (error) {
+		console.error('[pelacord] youtube-sound error', String(error));
+		return {ok: false, error: 'No se pudo bajar el audio de ese video.'};
+	} finally {
+		fs.rm(dir, {recursive: true, force: true}, () => {});
+	}
+});
+
 ipcMain.handle('pelacord:ytdlp-version', async () => {
 	const result = await runYtDlp(['--version'], 20000);
 	return result.ok ? result.output : null;

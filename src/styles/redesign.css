@@ -3466,3 +3466,43 @@ input[type='range'] {
 	height: 3rem;
 	font-size: 1rem;
 }
+
+.sb-link-input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	outline: 0;
+	background: transparent;
+	color: var(--text-primary);
+	font-size: 0.9375rem;
+}
+
+.sb-link:focus-within {
+	border-color: #5865f2;
+}
+
+.sb-secondary:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+.sb-hint {
+	font-size: 0.8125rem;
+	color: var(--text-tertiary);
+}
+
+.stage-btn.is-stop-watch {
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+
+.stage-btn.is-stop-watch:hover {
+	background-color: #da373c;
+	color: #ffffff;
+}
+
+.stage-tool:disabled {
+	opacity: 0.35;
+	cursor: default;
+	background-color: transparent;
+}

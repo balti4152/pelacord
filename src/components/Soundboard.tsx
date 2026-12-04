@@ -1,5 +1,5 @@
 import {type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {Clock, Pencil, Play, Plus, Search, Square, Trash2, Upload, Users, Volume2, X} from 'lucide-react';
+import {Clock, Download, Link2, Pencil, Play, Plus, Search, Square, Trash2, Upload, Users, Volume2, X} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {EmojiChooser} from '@/components/EmojiChooser';
 import {
@@ -16,6 +16,7 @@ import {
 	useSoundboardVolume,
 	waveformPeaks,
 } from '@/lib/soundboard';
+import {getDesktopTransport} from '@/lib/desktop';
 import {getOutputVolume, routeMediaOutput} from '@/lib/sounds';
 import {useStore} from '@/state/store';
 
@@ -393,7 +394,33 @@ function SoundDialog({sound, onClose}: {sound: Sound | null; onClose: () => void
 	const [busy, setBusy] = useState(false);
 	const [loading, setLoading] = useState(Boolean(sound));
 	const [pickingEmoji, setPickingEmoji] = useState(false);
+	const [link, setLink] = useState('');
+	const [downloading, setDownloading] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
+
+	/** Baja el audio de un link de YouTube y lo usa como si fuera un archivo elegido. */
+	async function fromYouTube(): Promise<void> {
+		const url = link.trim();
+		const transport = getDesktopTransport();
+		if (!url || downloading) return;
+		if (!transport?.youtubeSound) {
+			setError('Bajar de YouTube sólo anda en la app de escritorio.');
+			return;
+		}
+		setError('');
+		setDownloading(true);
+		const result = await transport.youtubeSound(url).catch(() => ({ok: false as const, error: 'No se pudo bajar el audio de ese video.'}));
+		setDownloading(false);
+		if (!result.ok) {
+			setError(result.error);
+			return;
+		}
+		const bytes = result.data instanceof Uint8Array ? result.data : new Uint8Array(result.data as ArrayBufferLike);
+		const copy = new Uint8Array(bytes.byteLength);
+		copy.set(bytes);
+		await choose(new File([copy], result.name, {type: result.mime}));
+		setLink('');
+	}
 
 	// Al editar: se baja el audio para mostrar la forma de onda y poder escucharlo.
 	useEffect(() => {
@@ -464,7 +491,7 @@ function SoundDialog({sound, onClose}: {sound: Sound | null; onClose: () => void
 		if (audioUrl?.startsWith('blob:')) URL.revokeObjectURL(audioUrl);
 	}, [audioUrl]);
 
-	const canSave = Boolean(name.trim()) && (sound ? true : Boolean(file)) && !busy && !loading;
+	const canSave = Boolean(name.trim()) && (sound ? true : Boolean(file)) && !busy && !loading && !downloading;
 
 	async function save(): Promise<void> {
 		if (!canSave) return;
@@ -543,6 +570,29 @@ function SoundDialog({sound, onClose}: {sound: Sound | null; onClose: () => void
 						/>
 					</div>
 				</div>
+
+				{sound ? null : (
+					<div className="sb-field">
+						<span className="sb-label">O pegá un link de YouTube</span>
+						<div className="sb-file sb-link">
+							<Link2 size={18} />
+							<input
+								className="sb-link-input"
+								value={link}
+								placeholder="https://www.youtube.com/watch?v=..."
+								disabled={downloading}
+								onChange={(event) => setLink(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === 'Enter') void fromYouTube();
+								}}
+							/>
+							<button type="button" className="sb-secondary" disabled={!link.trim() || downloading} onClick={() => void fromYouTube()}>
+								<Download size={16} /> {downloading ? 'Bajando...' : 'Bajar'}
+							</button>
+						</div>
+						<span className="sb-hint">Se baja el audio del video y después lo recortás como cualquier archivo.</span>
+					</div>
+				)}
 
 				<div className="sb-row">
 					<label className="sb-field">
