@@ -4,7 +4,7 @@
   "version": "0.19.45",
   "type": "module",
   "main": "electron/main.cjs",
-  "description": "Pelacord - a peer-to-peer voice, screen share and chat app. UI design derived from Fluxer (AGPL-3.0-or-later).",
+  "description": "Pelacord",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -25,6 +25,7 @@
   "build": {
     "appId": "app.pelacord.desktop",
     "productName": "Pelacord",
+    "copyright": "Pelacord. UI design derived from Fluxer (AGPL-3.0-or-later).",
     "files": [
       "dist/**/*",
       "electron/**/*",
