@@ -100,6 +100,7 @@ function StageTile({
 	state,
 	compact,
 	onWatch,
+	onStopWatch,
 	onExpand,
 	onMenu,
 }: {
@@ -110,6 +111,7 @@ function StageTile({
 	state: string;
 	compact: boolean;
 	onWatch: () => void;
+	onStopWatch?: () => void;
 	onExpand: () => void;
 	onMenu: (x: number, y: number) => void;
 }): JSX.Element {
@@ -141,6 +143,19 @@ function StageTile({
 				</div>
 			) : null}
 			{participant.sharing ? <span className="stage-live">EN VIVO</span> : null}
+			{video && onStopWatch ? (
+				<button
+					type="button"
+					className="stage-tile-stop"
+					title="Dejar de ver esta transmisión"
+					onClick={(event) => {
+						event.stopPropagation();
+						onStopWatch();
+					}}>
+					<Icon name="eyeOff" size={14} />
+					<span>Dejar de ver</span>
+				</button>
+			) : null}
 			<div className="stage-tile-name">
 				{participant.deafened ? <Icon name="headphonesOff" size={13} /> : participant.muted ? <Icon name="micOff" size={13} /> : null}
 				{video ? <Icon name="screenShare" size={12} /> : null}
@@ -390,6 +405,10 @@ export function CallStage(): JSX.Element | null {
 			state={stateFor(participant.id)}
 			compact={compact}
 			onWatch={() => watch(participant.id)}
+			onStopWatch={() => {
+				unwatchStream(participant.id);
+				if (expandedId === participant.id) setExpandedId(null);
+			}}
 			onExpand={() => setExpandedId(participant.id)}
 			onMenu={(x, y) => setMenu({id: participant.id, x, y})}
 		/>
@@ -435,6 +454,19 @@ export function CallStage(): JSX.Element | null {
 							<span className="stage-quality-live">EN VIVO</span>
 						</span>
 					) : null}
+					{expandedVideo && expanded ? (
+						<button
+							type="button"
+							className="stage-head-stop"
+							title="Deja de reproducir esta transmisión (imagen y sonido)"
+							onClick={() => {
+								unwatchStream(expanded.id);
+								setExpandedId(null);
+							}}>
+							<Icon name="eyeOff" size={16} />
+							<span>Dejar de ver</span>
+						</button>
+					) : null}
 					{expanded ? <IconButton icon="grid" label="Volver a la grilla" onClick={() => setExpandedId(null)} /> : null}
 					<IconButton icon="chat" label="Volver al chat" onClick={() => dispatch({type: 'minimizeVoice'})} />
 				</div>
@@ -464,7 +496,8 @@ export function CallStage(): JSX.Element | null {
 										unwatchStream(expanded.id);
 										setExpandedId(null);
 									}}>
-									Dejar de ver
+									<Icon name="eyeOff" size={15} />
+									<span>Dejar de ver</span>
 								</button>
 							) : null}
 						</div>

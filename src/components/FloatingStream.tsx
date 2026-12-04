@@ -1,6 +1,7 @@
 import {type PointerEvent, useEffect, useRef, useState} from 'react';
 import {Icon} from '@/components/primitives';
 import {useLocalScreen, useRemoteVideo} from '@/components/RemoteMedia';
+import {pruneWatched} from '@/lib/streamWatch';
 import {useStore} from '@/state/store';
 
 const WIDTH = 320;
@@ -106,10 +107,12 @@ export function FloatingStream(): JSX.Element | null {
 			<button
 				type="button"
 				className="floating-stream-close"
-				title="Cerrar la ventanita"
+				title={ownShare ? 'Cerrar la ventanita' : 'Dejar de ver la transmisión'}
 				onPointerDown={(event) => event.stopPropagation()}
 				onClick={(event) => {
 					event.stopPropagation();
+					// Cerrarla es dejar de ver: si no, el sonido de la transmisión seguía sonando.
+					if (!ownShare) pruneWatched([]);
 					setClosed(true);
 				}}>
 				<Icon name="x" size={14} />
