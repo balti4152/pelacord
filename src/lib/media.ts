@@ -4,6 +4,8 @@ export interface MeshRemote {
 	peerId: string;
 	audio: MediaStream | null;
 	video: MediaStream | null;
+	/** El sonido de la transmisión (va aparte de la voz: cada uno lo escucha sólo si la mira). */
+	screenAudio: MediaStream | null;
 }
 
 /**
@@ -142,7 +144,17 @@ export class VoiceMesh {
 	private peerVolumes: Record<string, number> = {};
 	private local: MediaStream | null = null;
 	private screen: MediaStream | null = null;
-	private screenMix: {mic?: MediaStreamTrack; system: MediaStreamTrack; output: MediaStream; nodes: AudioNode[]} | null = null;
+	/**
+	 * Stream "etiqueta" de la transmisión: el video y el sonido de la pantalla se mandan SIEMPRE con
+	 * este mismo id. Así el que recibe sabe que ese audio es de la transmisión y no la voz (si cada
+	 * vez se usara el stream de la captura, el audio agregado en otra transmisión llegaría con otro
+	 * id y se confundiría con la voz).
+	 */
+	private readonly screenMsid = new MediaStream();
+	/** Paquetes de voz recibidos por peer (para detectar una voz que no llega). */
+	private audioHealth = new Map<string, {packets: Record<string, number>; silentSince: number | null}>();
+	/** Rearmes por "no llega la voz" (no se borra al rearmar: si no, sería un bucle sin fin). */
+	private audioHeals = new Map<string, number>();
 	private audioContext: AudioContext | null = null;
 	private analysers = new Map<string, {source: MediaStreamAudioSourceNode; analyser: AnalyserNode; data: Uint8Array}>();
 	private speaking = new Set<string>();
@@ -283,7 +295,8 @@ export class VoiceMesh {
 		this.closeGate();
 		this.screen?.getTracks().forEach((track) => track.stop());
 		this.screen = null;
-		this.clearScreenMix();
+		this.audioHealth.clear();
+		this.audioHeals.clear();
 		this.analysers.clear();
 		this.speaking.clear();
 		if (this.speakingTimer) {
@@ -360,7 +373,7 @@ export class VoiceMesh {
 	 * la conexión quedaba MUDA (dos no se escuchaban y el tercero sí). Ese error lo encontramos
 	 * midiendo, y antes se perdía en un catch vacío.
 	 */
-	private senders = new Map<string, {voice?: RTCRtpSender; screen?: RTCRtpSender}>();
+	private senders = new Map<string, {voice?: RTCRtpSender; screen?: RTCRtpSender; screenAudio?: RTCRtpSender}>();
 
 	/** Supresión de ruido: la del navegador y una puerta de ruido propia (umbral en dB o null). */
 	private noise: {suppression: boolean; gate: number | null} = {suppression: true, gate: null};
@@ -480,6 +493,7 @@ export class VoiceMesh {
 		this.iceRestarts.delete(peerId);
 		this.rebuilds.delete(peerId);
 		this.rebuildAt.delete(peerId);
+		this.audioHeals.delete(peerId);
 		this.drop(peerId);
 	}
 
@@ -547,43 +561,8 @@ export class VoiceMesh {
 		if (!stream) return;
 		this.screen = null;
 		for (const track of stream.getTracks()) track.stop();
-		this.clearScreenMix();
 		void this.ensureTracksOnAll();
 		this.emit();
-	}
-
-	private clearScreenMix(): void {
-		if (!this.screenMix) return;
-		for (const node of this.screenMix.nodes) node.disconnect();
-		for (const track of this.screenMix.output.getTracks()) track.stop();
-		this.screenMix = null;
-	}
-
-	private outgoingAudio(): MediaStream | null {
-		const system = this.screen?.getAudioTracks().find((track) => track.readyState === 'live');
-		const mic = this.local?.getAudioTracks().find((track) => track.readyState === 'live');
-		if (!system) {
-			this.clearScreenMix();
-			return this.local;
-		}
-		if (this.screenMix?.mic === mic && this.screenMix?.system === system) return this.screenMix.output;
-		this.clearScreenMix();
-		const context = this.ensureAudioContext();
-		const output = context.createMediaStreamDestination();
-		output.channelCount = 1;
-		const nodes: AudioNode[] = [];
-		const add = (track: MediaStreamTrack, level: number) => {
-			const source = context.createMediaStreamSource(new MediaStream([track]));
-			const gain = context.createGain();
-			gain.gain.value = level;
-			source.connect(gain).connect(output);
-			nodes.push(source, gain);
-		};
-		// La mezcla va únicamente al sender. La salida local nunca reproduce su propio loopback.
-		if (mic) add(mic, 0.8);
-		add(system, 0.6);
-		this.screenMix = {mic, system, output: output.stream, nodes};
-		return output.stream;
 	}
 
 	private send(to: string, payload: SignalPayload): void {
@@ -623,7 +602,7 @@ export class VoiceMesh {
 		if (existing) return existing;
 		const pc = new RTCPeerConnection({iceServers});
 		this.pcs.set(peerId, pc);
-		this.remotes.set(peerId, {peerId, audio: null, video: null});
+		this.remotes.set(peerId, {peerId, audio: null, video: null, screenAudio: null});
 		this.states.set(peerId, 'new');
 		this.connectingAt.set(peerId, Date.now());
 		this.diagnostics.set(peerId, {sent: 0, received: 0, ice: 'new'});
@@ -647,22 +626,23 @@ export class VoiceMesh {
 			if (!remote) return;
 			const stream = event.streams[0] ?? new MediaStream([event.track]);
 			if (event.track.kind === 'audio') {
-				const current = remote.audio?.getAudioTracks()[0];
-				if (current?.id === event.track.id || (current?.readyState === 'live' && !current.muted)) return;
-				const voice = new MediaStream([event.track]);
-				remote.audio = voice;
-				this.attachAnalyser(peerId, voice);
-				event.track.addEventListener('ended', () => {
-					if (this.pcs.get(peerId) !== pc || remote.audio !== voice) return;
-					remote.audio = null;
-					this.detachAnalyser(peerId);
-					this.emit();
-				}, {once: true});
+				// El audio que viene en el mismo stream que la pantalla es el sonido de la transmisión.
+				const fromScreen = stream.getVideoTracks().length > 0 || (remote.video !== null && remote.video.id === stream.id);
+				if (fromScreen) this.assignScreenAudio(peerId, pc, remote, event.track);
+				else this.assignVoice(peerId, pc, remote, event.track);
 			} else {
 				// La pantalla se corta con "mute" (se deja de mandar sin renegociar). Acá se guarda el
 				// stream igual y la INTERFAZ decide (useRemoteVideo mira `muted`): si acá se pusiera en
 				// null mientras la pista arranca muteada, no se vería nunca la pantalla.
 				remote.video = stream;
+				// Si el sonido de esta transmisión llegó antes y se tomó como voz, se corrige.
+				for (const track of stream.getAudioTracks()) {
+					if (remote.audio?.getAudioTracks()[0]?.id === track.id) {
+						remote.audio = null;
+						this.detachAnalyser(peerId);
+					}
+					this.assignScreenAudio(peerId, pc, remote, track);
+				}
 				const refrescar = () => this.emit();
 				event.track.addEventListener('mute', refrescar);
 				event.track.addEventListener('unmute', refrescar);
@@ -724,6 +704,87 @@ export class VoiceMesh {
 		return pc;
 	}
 
+	/** La voz de un peer: la pista que se escucha y la que mide si está hablando. */
+	private assignVoice(peerId: string, pc: RTCPeerConnection, remote: MeshRemote, track: MediaStreamTrack): void {
+		if (remote.audio?.getAudioTracks()[0]?.id === track.id) return;
+		const voice = new MediaStream([track]);
+		remote.audio = voice;
+		this.attachAnalyser(peerId, voice);
+		track.addEventListener('ended', () => {
+			if (this.pcs.get(peerId) !== pc || remote.audio !== voice) return;
+			remote.audio = null;
+			this.detachAnalyser(peerId);
+			this.emit();
+		}, {once: true});
+	}
+
+	private assignScreenAudio(peerId: string, pc: RTCPeerConnection, remote: MeshRemote, track: MediaStreamTrack): void {
+		if (remote.screenAudio?.getAudioTracks()[0]?.id === track.id) return;
+		remote.screenAudio = new MediaStream([track]);
+		const refrescar = () => {
+			if (this.pcs.get(peerId) === pc) this.emit();
+		};
+		track.addEventListener('mute', refrescar);
+		track.addEventListener('unmute', refrescar);
+		track.addEventListener('ended', refrescar);
+	}
+
+	/**
+	 * Revisa que la voz de cada peer LLEGUE de verdad (paquetes recibidos) y la arregla sola.
+	 *
+	 * Pasó que en una llamada de tres, uno no escuchaba a otro aunque al revés sí andaba, y se
+	 * arreglaba saliendo y volviendo a entrar. Dos causas posibles, y las dos se tapan acá:
+	 * - La voz llega por una pista distinta de la que se está reproduciendo (quedó enganchada una
+	 *   vieja): se cambia a la que trae paquetes.
+	 * - No llega nada de voz con la conexión conectada: se rearma la conexión de las dos puntas
+	 *   (como el "desconectar y conectar" que lo arreglaba), a lo sumo dos veces por peer.
+	 * Un micrófono silenciado igual manda paquetes (de silencio), así que eso no lo dispara.
+	 */
+	private async checkAudio(peerId: string, pc: RTCPeerConnection): Promise<void> {
+		if (pc.connectionState !== 'connected') return;
+		const remote = this.remotes.get(peerId);
+		if (!remote) return;
+		const stats = await pc.getStats().catch(() => null);
+		if (!stats || this.pcs.get(peerId) !== pc || pc.connectionState !== 'connected') return;
+		const entry = this.audioHealth.get(peerId) ?? {packets: {}, silentSince: null};
+		const screenIds = new Set<string>();
+		for (const track of remote.screenAudio?.getAudioTracks() ?? []) screenIds.add(track.id);
+		for (const track of remote.video?.getAudioTracks() ?? []) screenIds.add(track.id);
+		const packets: Record<string, number> = {};
+		let flowing: string | null = null;
+		stats.forEach((report: {type?: string; kind?: string; trackIdentifier?: string; packetsReceived?: number}) => {
+			if (report.type !== 'inbound-rtp' || report.kind !== 'audio' || !report.trackIdentifier) return;
+			if (screenIds.has(report.trackIdentifier)) return;
+			const received = report.packetsReceived ?? 0;
+			packets[report.trackIdentifier] = received;
+			if (received > (entry.packets[report.trackIdentifier] ?? 0)) flowing = report.trackIdentifier;
+		});
+		entry.packets = packets;
+		const now = Date.now();
+		if (flowing) {
+			entry.silentSince = null;
+			if (remote.audio?.getAudioTracks()[0]?.id !== flowing) {
+				const track = pc.getReceivers().map((receiver) => receiver.track).find((candidate) => candidate.id === flowing);
+				if (track) {
+					console.warn(`[pelacord-media] ${peerId}: la voz llegaba por otra pista, se corrige`);
+					this.assignVoice(peerId, pc, remote, track);
+					this.emit();
+				}
+			}
+		} else {
+			entry.silentSince ??= now;
+			const heals = this.audioHeals.get(peerId) ?? 0;
+			if (now - entry.silentSince > 20000 && heals < 2) {
+				this.audioHeals.set(peerId, heals + 1);
+				console.warn(`[pelacord-media] ${peerId}: no llega su voz, se rearma la conexión (intento ${heals + 1})`);
+				this.audioHealth.delete(peerId);
+				void this.rebuild(peerId);
+				return;
+			}
+		}
+		this.audioHealth.set(peerId, entry);
+	}
+
 	private async ensureTracksOnAll(): Promise<void> {
 		for (const [peerId, pc] of this.pcs) await this.syncTracks(peerId, pc);
 	}
@@ -738,8 +799,8 @@ export class VoiceMesh {
 		if (this.pcs.get(peerId) !== pc) return;
 		const roles = this.senders.get(peerId) ?? {};
 		this.senders.set(peerId, roles);
-		const audio = this.outgoingAudio();
-		const voiceTrack = audio?.getAudioTracks()[0] ?? null;
+		const audio = this.local;
+		const voiceTrack = audio?.getAudioTracks().find((track) => track.readyState === 'live') ?? audio?.getAudioTracks()[0] ?? null;
 		if (roles.voice) {
 			if (roles.voice.track !== voiceTrack) await roles.voice.replaceTrack(voiceTrack).catch(() => {});
 		} else if (voiceTrack && audio) {
@@ -755,12 +816,21 @@ export class VoiceMesh {
 			if (roles.screen.track !== screenTrack) await roles.screen.replaceTrack(screenTrack).catch(() => {});
 			if (screenTrack && this.pcs.get(peerId) === pc) this.tuneVideoSender(roles.screen);
 		} else if (screenTrack && this.screen) {
-				roles.screen = pc.addTrack(screenTrack, this.screen);
+				roles.screen = pc.addTrack(screenTrack, this.screenMsid);
 				const transceiver = pc.getTransceivers().find((candidate) => candidate.sender === roles.screen);
 				if (transceiver) this.preferH264(transceiver);
 				// El bitrate de la pantalla se aplica cuando el encoding ya existe.
 				this.tuneVideoSender(roles.screen);
 				setTimeout(() => this.tuneVideoSender(roles.screen as RTCRtpSender), 800);
+		}
+		if (this.pcs.get(peerId) !== pc) return;
+		// El sonido de la pantalla va en su propio canal (antes se mezclaba con el micrófono y no
+		// había forma de bajarle el volumen a la transmisión sin bajar la voz).
+		const screenAudioTrack = this.screen?.getAudioTracks().find((track) => track.readyState === 'live') ?? null;
+		if (roles.screenAudio) {
+			if (roles.screenAudio.track !== screenAudioTrack) await roles.screenAudio.replaceTrack(screenAudioTrack).catch(() => {});
+		} else if (screenAudioTrack) {
+			roles.screenAudio = pc.addTrack(screenAudioTrack, this.screenMsid);
 		}
 	}
 
@@ -819,6 +889,7 @@ export class VoiceMesh {
 		this.connectingAt.delete(peerId);
 		this.senders.delete(peerId);
 		this.detachAnalyser(peerId);
+		this.audioHealth.delete(peerId);
 		this.emit();
 	}
 
@@ -915,6 +986,10 @@ export class VoiceMesh {
 				}
 				if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
 					this.tryIceRestart(peerId, pc);
+					continue;
+				}
+				if (pc.connectionState === 'connected') {
+					void this.checkAudio(peerId, pc);
 					continue;
 				}
 				if (pc.connectionState === 'disconnected') {

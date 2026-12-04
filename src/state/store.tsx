@@ -31,6 +31,16 @@ import {
 } from '@/lib/messageLog';
 import {putChannel, putRecord, removeRemoteChannel, subscribeChannels, subscribeMessages} from '@/lib/remote';
 import {playSound} from '@/lib/sounds';
+import {
+	SOUNDBOARD_CHANNEL,
+	type Sound,
+	type SoundMeta,
+	playSoundLocal,
+	prefetchSounds,
+	soundContent,
+	soundsFromMessages,
+	stopSoundLocal,
+} from '@/lib/soundboard';
 import type {
 	AppState,
 	Attachment,
@@ -539,6 +549,17 @@ interface StoreContextValue {
 	moveMember: (peerId: string, channelId: string) => void;
 	/** Silenciar / ensordecer / desconectar a alguien (o a vos). */
 	sendPeerCommand: (peerId: string, payload: {kind: 'mute' | 'deafen' | 'disconnect'; on?: boolean}) => void;
+	/** Soundboard: los sonidos del grupo. */
+	sounds: Sound[];
+	/** Sube un sonido nuevo (el archivo queda en esta PC y se comparte). */
+	addSound: (file: File, meta: SoundMeta) => Promise<boolean>;
+	/** Cambia nombre, emoji, volumen o recorte de un sonido. */
+	updateSound: (soundId: string, meta: SoundMeta) => void;
+	removeSound: (soundId: string) => void;
+	/** Toca un sonido para toda la llamada (corta el que estuviera sonando). */
+	soundboardPlay: (soundId: string) => void;
+	/** Frena el sonido que esté sonando, para todos. */
+	soundboardStop: () => void;
 	/** Atajos globales que Windows rechazó, para avisar en Ajustes. */
 	hotkeyFailures: Array<{action: string; accelerator: string}>;
 	/** Música: estado compartido de la Jam. */
@@ -665,6 +686,9 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			const next = grouped[channel.id] ?? NO_MESSAGES;
 			if (!sameMessages(messagesRef.current[channel.id], next)) updates[channel.id] = next;
 		}
+		// El soundboard viaja en un canal oculto del mismo log.
+		const sounds = grouped[SOUNDBOARD_CHANNEL] ?? NO_MESSAGES;
+		if (!sameMessages(messagesRef.current[SOUNDBOARD_CHANNEL], sounds)) updates[SOUNDBOARD_CHANNEL] = sounds;
 		if (Object.keys(updates).length === 0) return;
 		messagesRef.current = {...messagesRef.current, ...updates};
 		dispatch({type: 'setMessagesBulk', updates});
@@ -726,6 +750,8 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			publishLog(next);
 			const now = Date.now();
 			for (const message of fresh) {
+				// Los sonidos nuevos del soundboard no son mensajes: ni suenan ni marcan nada.
+				if (message.channelId === SOUNDBOARD_CHANNEL) continue;
 				if (now - message.createdAt > UNREAD_WINDOW_MS) continue;
 				// Con más atraso que la ventana de aviso: aparece en el chat y marca el globito, pero
 				// no suena (es historial que recién se sincroniza, no algo que acaba de pasar).
@@ -1294,8 +1320,9 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 	useEffect(() => {
 		if (!isRemoteEnabled()) return;
 		const textChannels = channelsRef.current.filter((channel) => channel.type === 'text');
-		const unsubscribe = textChannels.map((channel) =>
-			subscribeMessages(channel.id, (records) => {
+		// También la lista del soundboard (viaja en su canal oculto): así aparece aunque no haya nadie conectado.
+		const unsubscribe = [...textChannels.map((channel) => channel.id), SOUNDBOARD_CHANNEL].map((channelId) =>
+			subscribeMessages(channelId, (records) => {
 				ingestRecords(records);
 				// Con la nube disponible, se sube lo que no llegó a entrar (lo escrito sin conexión).
 				pushPendingToCloud();
@@ -1499,6 +1526,131 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		},
 		[],
 	);
+
+	// ------------------------------------------------------------- soundboard ---
+	const soundMessages = state.messages[SOUNDBOARD_CHANNEL];
+	const sounds = useMemo(() => soundsFromMessages(soundMessages), [soundMessages]);
+	const soundsRef = useRef(sounds);
+	soundsRef.current = sounds;
+	const membersRef = useRef(state.members);
+	membersRef.current = state.members;
+	const outputDeviceRef = useRef(state.settings.outputDeviceId);
+	outputDeviceRef.current = state.settings.outputDeviceId;
+	const voiceMembersRef = useRef(state.voiceMembers);
+	voiceMembersRef.current = state.voiceMembers;
+
+	// Cada PC baja los sonidos que le falten: así todos los tienen y se los pueden pasar entre sí.
+	const onlineSig = state.members.filter((member) => member.presence !== 'offline').map((member) => member.id).join(',');
+	useEffect(() => {
+		if (sounds.length === 0) return;
+		const timer = setTimeout(() => void prefetchSounds(soundsRef.current, membersRef.current), 3000);
+		return () => clearTimeout(timer);
+	}, [sounds, onlineSig]);
+
+	const playSoundFor = useCallback((soundId: string, by: string) => {
+		const sound = soundsRef.current.find((item) => item.id === soundId);
+		if (!sound) return;
+		void playSoundLocal(sound, {
+			by,
+			members: membersRef.current,
+			sinkId: outputDeviceRef.current,
+			muted: voiceRef.current.deafened,
+		});
+	}, []);
+
+	/** A quién avisarle: los que están en mi canal de voz. */
+	const soundboardTargets = useCallback((): string[] => {
+		const channelId = voiceRef.current.channelId;
+		if (!channelId) return [];
+		return (voiceMembersRef.current[channelId] ?? []).map(({id}) => id).filter((id) => id !== meRef.current.id);
+	}, []);
+
+	const soundboardPlay = useCallback((soundId: string) => {
+		const transport = getDesktopTransport();
+		for (const peerId of soundboardTargets()) transport?.sendCommand(peerId, {kind: 'soundboard', action: 'play', soundId});
+		playSoundFor(soundId, meRef.current.id);
+	}, [playSoundFor, soundboardTargets]);
+
+	const soundboardStop = useCallback(() => {
+		const transport = getDesktopTransport();
+		for (const peerId of soundboardTargets()) transport?.sendCommand(peerId, {kind: 'soundboard', action: 'stop'});
+		stopSoundLocal();
+	}, [soundboardTargets]);
+
+	// Al salir de la llamada o ensordecerse, se corta lo que esté sonando.
+	useEffect(() => {
+		if (!state.voice.channelId || state.voice.deafened) stopSoundLocal();
+	}, [state.voice.channelId, state.voice.deafened]);
+
+	// Lo que tocan los demás.
+	useEffect(() => {
+		const transport = getDesktopTransport();
+		if (!transport) return;
+		return transport.onCommand(({from, payload}) => {
+			const command = payload as {kind?: string; action?: string; soundId?: string} | null;
+			if (command?.kind !== 'soundboard') return;
+			const channelId = voiceRef.current.channelId;
+			// Sólo cuenta lo que toca alguien de MI llamada.
+			if (!channelId || !(voiceMembersRef.current[channelId] ?? []).some(({id}) => id === from)) return;
+			if (command.action === 'stop') stopSoundLocal();
+			else if (command.action === 'play' && command.soundId) playSoundFor(command.soundId, from);
+		});
+	}, [playSoundFor]);
+
+	const addSound = useCallback(async (file: File, meta: SoundMeta): Promise<boolean> => {
+		const transport = getDesktopTransport();
+		if (!transport) return false;
+		try {
+			const endpoint = await transport.getFileEndpoint();
+			if (!endpoint.port) return false;
+			const name = file.name || 'sonido';
+			const mime = file.type || 'audio/mpeg';
+			// Se copia a la carpeta de la app (si se borra el original, el sonido sigue andando).
+			const fileId = await transport.shareBuffer({name, mime, data: await file.arrayBuffer()});
+			if (!fileId) return false;
+			const attachment: Attachment = {
+				id: fileId,
+				name,
+				size: file.size,
+				mime,
+				kind: 'file',
+				url: `http://127.0.0.1:${endpoint.port}/file/${fileId}`,
+				ownerId: meRef.current.id,
+				ownerHost: endpoint.host,
+				ownerPort: endpoint.port,
+			};
+			const message: Message = {
+				id: uid(),
+				channelId: SOUNDBOARD_CHANNEL,
+				authorId: meRef.current.id,
+				authorName: meRef.current.name,
+				authorColor: meRef.current.avatarColor,
+				content: soundContent(meta),
+				createdAt: Date.now(),
+				attachments: [attachment],
+			};
+			const record: MessageRecord = {message, updatedAt: message.createdAt};
+			ingestRecords([record]);
+			broadcastRecord(record);
+			return true;
+		} catch {
+			return false;
+		}
+	}, [ingestRecords, broadcastRecord]);
+
+	const updateSound = useCallback((soundId: string, meta: SoundMeta) => {
+		const current = messageLogRef.current[soundId];
+		if (!current || current.message.channelId !== SOUNDBOARD_CHANNEL) return;
+		const record: MessageRecord = {message: {...current.message, content: soundContent(meta), edited: true}, updatedAt: Date.now()};
+		ingestRecords([record]);
+		broadcastRecord(record);
+	}, [ingestRecords, broadcastRecord]);
+
+	const removeSound = useCallback((soundId: string) => {
+		const current = messageLogRef.current[soundId];
+		if (!current || current.message.channelId !== SOUNDBOARD_CHANNEL) return;
+		removeMessage(soundId);
+	}, [removeMessage]);
 
 	const jamParticipants = state.voice.channelId ? (state.voiceMembers[state.voice.channelId] ?? []) : [];
 	const {
@@ -1719,6 +1871,12 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			removeChannel,
 			moveMember,
 			sendPeerCommand,
+			sounds,
+			addSound,
+			updateSound,
+			removeSound,
+			soundboardPlay,
+			soundboardStop,
 			hotkeyFailures,
 			musicState,
 			musicActive,
@@ -1758,6 +1916,12 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			removeChannel,
 			moveMember,
 			sendPeerCommand,
+			sounds,
+			addSound,
+			updateSound,
+			removeSound,
+			soundboardPlay,
+			soundboardStop,
 			hotkeyFailures,
 			musicState,
 			musicActive,

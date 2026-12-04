@@ -2504,6 +2504,35 @@ ipcMain.handle('pelacord:share-buffer', (_event, payload) => {
 	}
 });
 
+/** Soundboard: si este equipo ya tiene guardado un archivo compartido (propio o bajado de otro). */
+ipcMain.handle('pelacord:has-shared-file', (_event, id) => {
+	const file = typeof id === 'string' ? sharedFiles.get(id) : null;
+	return Boolean(file && fs.existsSync(file.path));
+});
+
+/**
+ * Soundboard: guarda una copia de un archivo bajado de otro peer CON EL MISMO id, y lo sirve.
+ * Así cada uno que tiene un sonido se lo puede pasar a los demás aunque el que lo subió esté apagado.
+ */
+ipcMain.handle('pelacord:cache-shared-file', (_event, payload) => {
+	const {id, name, mime, data} = payload ?? {};
+	if (typeof id !== 'string' || !/^[\w-]{1,80}$/.test(id) || !data) return false;
+	if (sharedFiles.has(id) && fs.existsSync(sharedFiles.get(id).path)) return true;
+	try {
+		const dir = path.join(app.getPath('userData'), 'shared-files');
+		fs.mkdirSync(dir, {recursive: true});
+		const safe = String(name || 'sonido').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 120);
+		const filePath = path.join(dir, `${id}-${safe}`);
+		fs.writeFileSync(filePath, Buffer.from(data));
+		sharedFiles.set(id, {path: filePath, name: safe, mime: mime || '', size: fs.statSync(filePath).size});
+		saveSharedFiles();
+		return true;
+	} catch (error) {
+		console.error('[pelacord] cache-shared-file error', String(error));
+		return false;
+	}
+});
+
 ipcMain.handle('pelacord:open-path', async (_event, target) => {
 	if (typeof target === 'string') await shell.openPath(target);
 });

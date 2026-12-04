@@ -147,6 +147,10 @@ interface DesktopTransport {
 	prefetchAudio?(target: string): void;
 	shareFile(payload: {filePath: string; name: string; mime: string; size: number}): Promise<string | null>;
 	shareBuffer(payload: {name: string; mime: string; data: ArrayBuffer}): Promise<string | null>;
+	/** Soundboard: si ya tengo guardado ese archivo compartido. */
+	hasSharedFile?(id: string): Promise<boolean>;
+	/** Soundboard: guarda una copia de un archivo de otro (con el mismo id) y lo sirve a los demás. */
+	cacheSharedFile?(payload: {id: string; name: string; mime: string; data: ArrayBuffer}): Promise<boolean>;
 	/** Guarda un asset del perfil (avatar o banner, incluido GIF animado) y lo sirve por P2P. */
 	shareProfileAsset(payload: {
 		kind: 'avatar' | 'banner' | 'particle' | 'deco';

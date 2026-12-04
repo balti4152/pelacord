@@ -1,18 +1,19 @@
 import {type CSSProperties, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Square, Volume2, VolumeX} from 'lucide-react';
+import {ChevronDown, ChevronUp, Maximize, Minimize, Square, Users, Volume2, VolumeX} from 'lucide-react';
 import {ColorAvatar, Icon, IconButton} from '@/components/primitives';
 import {
 	useLocalScreen,
 	useMeshRemotes,
 	useMeshStates,
 	useOutputVolume,
-	usePeerVolume,
 	useSpeakingIds,
 } from '@/components/RemoteMedia';
+import {SoundboardButton} from '@/components/Soundboard';
 import {ProfilePopover, UserContextMenu, type UserLike, userFromParticipant} from '@/components/UserMenu';
-import {voiceMesh} from '@/lib/media';
 import {openSharePicker} from '@/lib/sharePicker';
+import {setSoundboardVolume, useSoundboardVolume} from '@/lib/soundboard';
 import {setOutputVolume} from '@/lib/sounds';
+import {setStreamVolume, unwatchStream, useStreamVolumes, useWatchedStreams, watchStream} from '@/lib/streamWatch';
 import {useStore} from '@/state/store';
 import type {VoiceParticipant} from '@/types';
 
@@ -25,24 +26,80 @@ const STATE_TITLE: Record<string, string> = {
 	closed: 'Cerrado',
 };
 
-/** Video solo-imagen: el audio va aparte (RemoteAudio), así el volumen por persona afecta a todo. */
-function VideoSurface({stream}: {stream: MediaStream}): JSX.Element {
+interface Quality {
+	height: number;
+	fps: number;
+}
+
+/**
+ * Video solo-imagen: el audio va aparte (RemoteAudio). Va con `object-fit: contain` y posición
+ * absoluta, así se ACHICA para entrar entero en el recuadro (antes, con la tira de participantes
+ * abierta, se cortaba arriba y abajo).
+ */
+function VideoSurface({stream, onQuality}: {stream: MediaStream; onQuality?: (quality: Quality) => void}): JSX.Element {
 	const ref = useRef<HTMLVideoElement>(null);
 	useEffect(() => {
 		if (!ref.current) return;
 		ref.current.srcObject = stream;
 		void ref.current.play().catch(() => {});
 	}, [stream]);
+	// Resolución y cuadros por segundo reales de lo que llega (para la etiqueta "720p 30 FPS").
+	useEffect(() => {
+		const video = ref.current;
+		if (!video || !onQuality) return;
+		let frames = 0;
+		let handle = 0;
+		const withFrames = video as HTMLVideoElement & {
+			requestVideoFrameCallback?: (callback: () => void) => number;
+			cancelVideoFrameCallback?: (handle: number) => void;
+		};
+		const count = () => {
+			frames += 1;
+			handle = withFrames.requestVideoFrameCallback?.(count) ?? 0;
+		};
+		handle = withFrames.requestVideoFrameCallback?.(count) ?? 0;
+		const timer = setInterval(() => {
+			onQuality({height: video.videoHeight, fps: frames});
+			frames = 0;
+		}, 1000);
+		return () => {
+			clearInterval(timer);
+			if (handle) withFrames.cancelVideoFrameCallback?.(handle);
+		};
+	}, [stream, onQuality]);
 	return <video ref={ref} autoPlay playsInline muted />;
 }
 
-function ParticipantCard({
+function ParticipantAvatar({participant, size}: {participant: VoiceParticipant; size: number}): JSX.Element {
+	return (
+		<ColorAvatar
+			name={participant.name}
+			color={participant.color}
+			url={participant.avatarUrl}
+			crop={participant.avatarCrop}
+			decoration={participant.decoration}
+			decorationColor={participant.decorationColor}
+			customDeco={participant.customDeco}
+			decoImage={participant.decoImage}
+			decoSize={participant.decoSize}
+			original={participant.original}
+			size={size}
+		/>
+	);
+}
+
+/**
+ * Tarjeta de un participante (en la grilla o en la tira de abajo). Si comparte pantalla y no la
+ * estás mirando, muestra "Ver transmisión": no se reproduce nada hasta que uno lo pide.
+ */
+function StageTile({
 	participant,
 	isMe,
 	video,
 	speaking,
 	state,
 	compact,
+	onWatch,
 	onExpand,
 	onMenu,
 }: {
@@ -52,55 +109,44 @@ function ParticipantCard({
 	speaking: boolean;
 	state: string;
 	compact: boolean;
+	onWatch: () => void;
 	onExpand: () => void;
 	onMenu: (x: number, y: number) => void;
 }): JSX.Element {
-	const classes = ['pcard'];
+	const classes = ['stage-tile'];
 	if (speaking) classes.push('is-speaking');
 	if (compact) classes.push('is-compact');
 	if (video) classes.push('has-video');
+	const offerWatch = participant.sharing && !video;
 	return (
 		<div
 			className={classes.join(' ')}
+			style={{'--tile-color': participant.color} as CSSProperties}
 			onClick={() => {
 				if (video) onExpand();
+				else if (offerWatch) onWatch();
 			}}
 			onContextMenu={(event) => {
 				event.preventDefault();
 				onMenu(event.clientX, event.clientY);
 			}}
-			role={video ? 'button' : undefined}
-			title={video ? 'Click para ampliar · Click derecho para volumen' : 'Click derecho para volumen'}>
-			<div className="pcard-media">
-				{video ? (
-					<VideoSurface stream={video} />
-				) : (
-					<ColorAvatar
-						name={participant.name}
-						color={participant.color}
-						url={participant.avatarUrl}
-						crop={participant.avatarCrop}
-						decoration={participant.decoration}
-						decorationColor={participant.decorationColor}
-						customDeco={participant.customDeco}
-						decoImage={participant.decoImage}
-						decoSize={participant.decoSize}
-						original={participant.original}
-						size={compact ? 48 : 88}
-					/>
-				)}
+			role={video || offerWatch ? 'button' : undefined}
+			title={video ? 'Click para verla en grande' : offerWatch ? 'Click para ver la transmisión' : 'Click derecho para el volumen'}>
+			<div className="stage-tile-media">
+				{video ? <VideoSurface stream={video} /> : <ParticipantAvatar participant={participant} size={compact ? 56 : 92} />}
 			</div>
-			{participant.sharing && !compact ? <span className="pcard-live">EN VIVO</span> : null}
-			<div className="pcard-footer">
-				<span className="pcard-name">
-					{video ? <Icon name="screenShare" size={12} /> : null}
-					{isMe ? `${participant.name} (vos)` : participant.name}
-				</span>
-				{participant.deafened ? <Icon name="headphonesOff" size={14} /> : participant.muted ? <Icon name="micOff" size={14} /> : null}
-			</div>
-			{!isMe ? (
-				<span className={`pcard-status is-${state}`} title={STATE_TITLE[state] ?? state} />
+			{offerWatch ? (
+				<div className="stage-tile-watch">
+					<span className="stage-watch-btn">{isMe ? 'Ver mi transmisión' : 'Ver transmisión'}</span>
+				</div>
 			) : null}
+			{participant.sharing ? <span className="stage-live">EN VIVO</span> : null}
+			<div className="stage-tile-name">
+				{participant.deafened ? <Icon name="headphonesOff" size={13} /> : participant.muted ? <Icon name="micOff" size={13} /> : null}
+				{video ? <Icon name="screenShare" size={12} /> : null}
+				<span>{isMe ? `${participant.name} (vos)` : participant.name}</span>
+			</div>
+			{!isMe ? <span className={`stage-tile-status is-${state}`} title={STATE_TITLE[state] ?? state} /> : null}
 		</div>
 	);
 }
@@ -126,56 +172,70 @@ function CallTimer({joinedAt}: {joinedAt: number | null}): JSX.Element {
 	return <span className="call-stage-timer">{elapsed}</span>;
 }
 
-/** Un control de volumen compacto para la barra de abajo de la llamada. */
-function VolumeSlider({label, value, onChange}: {label: string; value: number; onChange: (value: number) => void}): JSX.Element {
-	const [before, setBefore] = useState(1);
-	const silent = value <= 0.001;
+function VolumeRow({label, value, onChange}: {label: string; value: number; onChange: (value: number) => void}): JSX.Element {
 	return (
-		<div className="call-volume-item" title={`${label}: ${Math.round(value * 100)}%`}>
-			<button
-				type="button"
-				className="call-volume-icon"
-				aria-label={silent ? `Activar ${label}` : `Silenciar ${label}`}
-				onClick={() => {
-					if (silent) onChange(before > 0.001 ? before : 1);
-					else {
-						setBefore(value);
-						onChange(0);
-					}
-				}}>
-				{silent ? <VolumeX size={17} /> : <Volume2 size={17} />}
-			</button>
-			<span className="call-volume-label">{label}</span>
+		<label className="stage-volume-row">
+			<span className="stage-volume-label" title={label}>
+				{label}
+			</span>
 			<input
 				type="range"
 				min={0}
 				max={1}
 				step={0.01}
 				value={value}
-				aria-label={label}
 				style={{'--fill': `${Math.round(value * 100)}%`} as CSSProperties}
 				onChange={(event) => onChange(Number(event.target.value))}
 			/>
-		</div>
+			<span className="stage-volume-value">{Math.round(value * 100)}%</span>
+		</label>
 	);
 }
 
 /**
- * El sonido va en la barra de abajo, junto a los botones (antes era un panel flotante arriba con una
- * capa invisible para cerrarlo, que mientras alguien transmitía dejaba los botones sin responder).
+ * El sonido de la llamada, separado: general, cada transmisión que estás mirando y el soundboard.
+ * La voz de cada persona se cambia con click derecho sobre su tarjeta.
  */
-function CallVolume({presenter}: {presenter: {id: string; name: string} | null}): JSX.Element {
+function StageVolume({streams}: {streams: {id: string; name: string}[]}): JSX.Element {
+	const [open, setOpen] = useState(false);
+	const wrapRef = useRef<HTMLDivElement>(null);
 	const output = useOutputVolume();
-	const presenterVolume = usePeerVolume(presenter?.id ?? '');
+	const streamVolumes = useStreamVolumes();
+	const soundboard = useSoundboardVolume();
+	useEffect(() => {
+		if (!open) return;
+		const onPointer = (event: PointerEvent) => {
+			if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+		};
+		document.addEventListener('pointerdown', onPointer, true);
+		return () => document.removeEventListener('pointerdown', onPointer, true);
+	}, [open]);
 	return (
-		<div className="call-volume">
-			<VolumeSlider label="General" value={output} onChange={setOutputVolume} />
-			{presenter ? (
-				<VolumeSlider
-					label={presenter.name}
-					value={presenterVolume}
-					onChange={(value) => voiceMesh.setPeerVolume(presenter.id, value)}
-				/>
+		<div className="stage-volume" ref={wrapRef}>
+			<button
+				type="button"
+				className={`stage-tool${open ? ' is-active' : ''}`}
+				title="Volumen"
+				aria-label="Volumen"
+				aria-expanded={open}
+				onClick={() => setOpen((value) => !value)}>
+				{output <= 0.001 ? <VolumeX size={22} /> : <Volume2 size={22} />}
+			</button>
+			{open ? (
+				<div className="stage-volume-pop">
+					<div className="stage-volume-title">Volumen</div>
+					<VolumeRow label="General" value={output} onChange={setOutputVolume} />
+					{streams.map((stream) => (
+						<VolumeRow
+							key={stream.id}
+							label={`Transmisión de ${stream.name}`}
+							value={streamVolumes[stream.id] ?? 1}
+							onChange={(value) => setStreamVolume(stream.id, value)}
+						/>
+					))}
+					<VolumeRow label="Soundboard" value={soundboard} onChange={setSoundboardVolume} />
+					<p className="stage-volume-hint">La voz de cada uno: click derecho en su tarjeta.</p>
+				</div>
 			) : null}
 		</div>
 	);
@@ -187,7 +247,6 @@ const TILE_ASPECT = 16 / 9;
 /**
  * Tamaño de cada tarjeta de la llamada para que TODAS entren en el espacio, sin pisarse.
  * Prueba cada cantidad de columnas y se queda con la que deja las tarjetas más grandes.
- * (Antes las filas dependían del aspect-ratio de cada tarjeta y, con 4 o más, se encimaban.)
  */
 export function fitTiles(width: number, height: number, count: number): {width: number; height: number} {
 	if (count <= 0 || width <= 0 || height <= 0) return {width: 0, height: 0};
@@ -214,10 +273,10 @@ function useTileSize(element: HTMLDivElement | null, count: number): {width: num
 		const observer = new ResizeObserver(measure);
 		observer.observe(element);
 		return () => observer.disconnect();
-		// La grilla aparece y desaparece al ampliar a alguien: `element` cambia y se vuelve a medir.
 	}, [element, count]);
 	return size;
 }
+
 export function CallStage(): JSX.Element | null {
 	const {state, dispatch, sendPeerCommand} = useStore();
 	const {voice} = state;
@@ -225,26 +284,21 @@ export function CallStage(): JSX.Element | null {
 	const meshStates = useMeshStates();
 	const localScreen = useLocalScreen();
 	const speakingIds = useSpeakingIds();
+	const watched = useWatchedStreams();
 	const [expandedId, setExpandedId] = useState<string | null>(null);
 	const [menu, setMenu] = useState<{id: string; x: number; y: number} | null>(null);
 	const [profile, setProfile] = useState<UserLike | null>(null);
 	const [hideStrip, setHideStrip] = useState(false);
+	const [quality, setQuality] = useState<Quality | null>(null);
+	const [fullscreen, setFullscreen] = useState(false);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
 
-	// Cuando alguien EMPIEZA a transmitir y no estás mirando nada en grande, su pantalla pasa al
-	// frente sola (antes había que encontrar su cuadrito y hacerle click).
-	const sharingKey = (voice.channelId ? (state.voiceMembers[voice.channelId] ?? []) : [])
-		.filter((participant) => participant.sharing && participant.id !== state.me.id)
-		.map((participant) => participant.id)
-		.join(',');
-	const previousSharers = useRef<string[]>([]);
 	useEffect(() => {
-		const now = sharingKey ? sharingKey.split(',') : [];
-		const started = now.find((id) => !previousSharers.current.includes(id));
-		previousSharers.current = now;
-		if (started) setExpandedId((current) => current ?? started);
-	}, [sharingKey]);
+		const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
+		document.addEventListener('fullscreenchange', onChange);
+		return () => document.removeEventListener('fullscreenchange', onChange);
+	}, []);
 
 	// Escape cierra el menú o vuelve a la grilla.
 	useEffect(() => {
@@ -257,9 +311,21 @@ export function CallStage(): JSX.Element | null {
 		return () => window.removeEventListener('keydown', onKey);
 	}, [menu, expandedId]);
 
-	if (!voice.channelId) return null;
+	const channelId = voice.channelId;
+	const connected = channelId ? state.voiceMembers[channelId] ?? [] : [];
+	// Si el que estaba en grande deja de compartir y no hay otra cosa para ver, se vuelve a la grilla.
+	const expandedSharing = expandedId ? connected.some((p) => p.id === expandedId && p.sharing) || (expandedId === state.me.id && voice.sharing) : false;
+	useEffect(() => {
+		if (expandedId && !expandedSharing) setExpandedId(null);
+	}, [expandedId, expandedSharing]);
+	useEffect(() => setQuality(null), [expandedId]);
 
-	const channel = state.channels.find((c) => c.id === voice.channelId);
+	const tileCount = connected.some((p) => p.id === state.me.id) ? connected.length : connected.length + 1;
+	const tile = useTileSize(gridEl, tileCount);
+
+	if (!channelId) return null;
+
+	const channel = state.channels.find((c) => c.id === channelId);
 	const me: VoiceParticipant = {
 		id: state.me.id,
 		name: state.me.name,
@@ -276,30 +342,37 @@ export function CallStage(): JSX.Element | null {
 		deafened: voice.deafened,
 		sharing: voice.sharing,
 	};
-	const connected = state.voiceMembers[voice.channelId] ?? [];
-	const roster = connected.some((p) => p.id === state.me.id) ? connected : [...connected, me];
+	const roster = connected.some((p) => p.id === state.me.id)
+		? connected.map((p) => (p.id === state.me.id ? {...p, sharing: voice.sharing} : p))
+		: [...connected, me];
 	const remoteCount = roster.length - 1;
 	const readyCount = roster.filter((participant) => participant.id !== state.me.id && meshStates[participant.id] === 'connected').length;
 
 	function videoFor(id: string): MediaStream | null {
-		// Si la persona ya no está compartiendo (según su presencia), no hay video.
+		// Sólo lo que estás MIRANDO: una transmisión no se reproduce hasta apretar "Ver transmisión".
+		if (!watched.includes(id)) return null;
 		const participant = roster.find((p) => p.id === id);
 		if (id !== state.me.id && participant && !participant.sharing) return null;
 		const stream = id === state.me.id ? localScreen : remotes.find((remote) => remote.peerId === id)?.video ?? null;
 		if (!stream) return null;
-		// Solo si la pista sigue viva (evita el recuadro negro cuando deja de compartir).
 		const track = stream.getVideoTracks()[0];
-		return track && track.readyState === 'live' ? stream : null;
+		return track && track.readyState === 'live' && !(id !== state.me.id && track.muted) ? stream : null;
 	}
 	function stateFor(id: string): string {
 		if (id === state.me.id) return 'connected';
 		return meshStates[id] ?? 'new';
 	}
+	function watch(id: string): void {
+		watchStream(id);
+		setExpandedId(id);
+	}
 
 	const expanded = expandedId ? roster.find((p) => p.id === expandedId) ?? null : null;
+	const expandedVideo = expanded ? videoFor(expanded.id) : null;
 	const menuParticipant = menu ? roster.find((p) => p.id === menu.id) ?? null : null;
-	// El volumen de quien comparte solo se controla si es otra persona.
-	const presenter = expanded && expanded.id !== state.me.id ? {id: expanded.id, name: expanded.name} : null;
+	const watchedStreams = roster
+		.filter((participant) => participant.id !== state.me.id && participant.sharing && watched.includes(participant.id))
+		.map((participant) => ({id: participant.id, name: participant.name}));
 
 	function toggleFullscreen(): void {
 		const element = stageRef.current ?? document.documentElement;
@@ -307,144 +380,165 @@ export function CallStage(): JSX.Element | null {
 		else void element.requestFullscreen();
 	}
 
-	const tile = useTileSize(gridEl, roster.length);
+	const renderTile = (participant: VoiceParticipant, compact: boolean) => (
+		<StageTile
+			key={participant.id}
+			participant={participant}
+			isMe={participant.id === state.me.id}
+			video={videoFor(participant.id)}
+			speaking={speakingIds.includes(participant.id)}
+			state={stateFor(participant.id)}
+			compact={compact}
+			onWatch={() => watch(participant.id)}
+			onExpand={() => setExpandedId(participant.id)}
+			onMenu={(x, y) => setMenu({id: participant.id, x, y})}
+		/>
+	);
+
+	const status = !remoteCount ? 'Estás solo en el canal' : `${readyCount} de ${remoteCount} en llamada`;
 
 	return (
-		<main className="call-stage" data-flx="call-stage" ref={stageRef}>
-			<header className="call-stage-header">
-				<div className="call-stage-title">
-					<Icon name="speaker" size={18} />
-					<span className="call-stage-name">{channel?.name ?? 'Voz'}</span>
-					{expanded ? (
-						<span className="call-stage-sub">
-							Compartiendo: {expanded.id === state.me.id ? `${expanded.name} (vos)` : expanded.name}
-						</span>
-					) : (
-						<span className="call-stage-sub">{!remoteCount ? 'Estás solo en el canal' : `${readyCount} de ${remoteCount} en llamada`}</span>
-					)}
-					<CallTimer joinedAt={voice.joinedAt} />
+		<main className={`call-stage stage-v2${expanded ? ' is-expanded' : ''}`} data-flx="call-stage" ref={stageRef}>
+			<header className="stage-head">
+				<div className="stage-head-title">
+					<span className="stage-head-line">
+						<Icon name="speaker" size={18} />
+						<span className="stage-head-name">{channel?.name ?? 'Voz'}</span>
+						{expanded ? (
+							<>
+								<span className="stage-head-dot" aria-hidden="true" />
+								<span className="stage-head-avatar">
+									<ParticipantAvatar participant={expanded} size={22} />
+								</span>
+								<span className="stage-head-name">
+									{expanded.id === state.me.id ? 'Tu pantalla' : `Pantalla de ${expanded.name}`}
+								</span>
+							</>
+						) : null}
+					</span>
+					<span className="stage-head-sub">
+						{status} · <CallTimer joinedAt={voice.joinedAt} />
+					</span>
 				</div>
-				<div className="call-stage-header-tools">
-					{expanded ? <IconButton icon="grid" label="Volver a la grilla" onClick={() => setExpandedId(null)} /> : null}
-					{expanded ? (
-						<IconButton
-							icon={hideStrip ? 'eyeOff' : 'eye'}
-							label={hideStrip ? 'Mostrar participantes' : 'Ocultar participantes'}
-							active={hideStrip}
-							onClick={() => setHideStrip((value) => !value)}
-						/>
+				<div className="stage-head-tools">
+					<div className="stage-head-people" title={roster.map((p) => p.name).join(', ')}>
+						{roster.slice(0, 4).map((participant) => (
+							<span key={participant.id} className="stage-head-person">
+								<ParticipantAvatar participant={participant} size={26} />
+							</span>
+						))}
+						{roster.length > 4 ? <span className="stage-head-more">+{roster.length - 4}</span> : null}
+					</div>
+					{expandedVideo ? (
+						<span className="stage-quality">
+							{quality && quality.height > 0 ? <span>{`${quality.height}p ${quality.fps} FPS`}</span> : null}
+							<span className="stage-quality-live">EN VIVO</span>
+						</span>
 					) : null}
+					{expanded ? <IconButton icon="grid" label="Volver a la grilla" onClick={() => setExpandedId(null)} /> : null}
 					<IconButton icon="chat" label="Volver al chat" onClick={() => dispatch({type: 'minimizeVoice'})} />
-					<IconButton icon="maximize" label="Pantalla completa" onClick={toggleFullscreen} />
 				</div>
 			</header>
 
-			<div className="call-stage-body">
+			<div className="stage-body">
 				{expanded ? (
-					<div className="call-expanded">
-						<div className="call-presentation">
-							{videoFor(expanded.id) ? (
-								<VideoSurface stream={videoFor(expanded.id)!} />
+					<div className="stage-expanded">
+						<div className="stage-presentation">
+							{expandedVideo ? (
+								<VideoSurface stream={expandedVideo} onQuality={setQuality} />
 							) : (
-								<ColorAvatar
-									name={expanded.name}
-									color={expanded.color}
-									url={expanded.avatarUrl}
-									crop={expanded.avatarCrop}
-									decoration={expanded.decoration}
-									decorationColor={expanded.decorationColor}
-									customDeco={expanded.customDeco}
-									decoImage={expanded.decoImage}
-									decoSize={expanded.decoSize}
-									original={expanded.original}
-									size={140}
-								/>
+								<div className="stage-presentation-off">
+									<ParticipantAvatar participant={expanded} size={120} />
+									{expanded.sharing ? (
+										<button type="button" className="stage-watch-btn is-big" onClick={() => watch(expanded.id)}>
+											{expanded.id === state.me.id ? 'Ver mi transmisión' : 'Ver transmisión'}
+										</button>
+									) : null}
+								</div>
 							)}
+							{expandedVideo ? (
+								<button
+									type="button"
+									className="stage-stop-watch"
+									onClick={() => {
+										unwatchStream(expanded.id);
+										setExpandedId(null);
+									}}>
+									Dejar de ver
+								</button>
+							) : null}
 						</div>
-						{hideStrip ? null : (
-							<div className="call-strip">
-								{roster.map((participant) => (
-									<ParticipantCard
-										key={participant.id}
-										participant={participant}
-										isMe={participant.id === state.me.id}
-										video={videoFor(participant.id)}
-										speaking={speakingIds.includes(participant.id)}
-										state={stateFor(participant.id)}
-										compact
-										onExpand={() => setExpandedId(participant.id)}
-										onMenu={(x, y) => setMenu({id: participant.id, x, y})}
-									/>
-								))}
-							</div>
-						)}
+						<div className={`stage-strip-wrap${hideStrip ? ' is-hidden' : ''}`}>
+							<button
+								type="button"
+								className="stage-strip-toggle"
+								title={hideStrip ? 'Mostrar participantes' : 'Ocultar participantes'}
+								aria-label={hideStrip ? 'Mostrar participantes' : 'Ocultar participantes'}
+								onClick={() => setHideStrip((value) => !value)}>
+								{hideStrip ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+								<Users size={18} />
+							</button>
+							{hideStrip ? null : <div className="stage-strip">{roster.map((participant) => renderTile(participant, true))}</div>}
+						</div>
 					</div>
 				) : (
-					<div className="call-grid" ref={setGridEl} style={{'--tile-w': `${tile.width}px`, '--tile-h': `${tile.height}px`} as CSSProperties}>
-						{roster.map((participant) => (
-							<ParticipantCard
-								key={participant.id}
-								participant={participant}
-								isMe={participant.id === state.me.id}
-								video={videoFor(participant.id)}
-								speaking={speakingIds.includes(participant.id)}
-								state={stateFor(participant.id)}
-								compact={false}
-								onExpand={() => setExpandedId(participant.id)}
-								onMenu={(x, y) => setMenu({id: participant.id, x, y})}
-							/>
-						))}
+					<div className="stage-grid" ref={setGridEl} style={{'--tile-w': `${tile.width}px`, '--tile-h': `${tile.height}px`} as CSSProperties}>
+						{roster.map((participant) => renderTile(participant, false))}
 					</div>
 				)}
 			</div>
 
-			<footer className="call-stage-controls">
-				<CallVolume presenter={presenter} />
-				<div className="call-controls-main">
-				<button
-					type="button"
-					className={`call-control${voice.muted ? ' is-active' : ''}`}
-					title={voice.muted ? (voice.deafened ? 'Activar micrófono y audio' : 'Activar micrófono') : 'Silenciar'}
-					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'muted'})}>
-					<Icon name={voice.muted ? 'micOff' : 'mic'} size={22} />
-				</button>
-				{voice.sharing ? (
-					// Mientras compartís: un botón rojo que DICE lo que hace (antes era el mismo ícono
-					// pintado de otro color y no se entendía que servía para cortar).
-					<button
-						type="button"
-						className="call-control is-stop-share"
-						title="Dejar de compartir la pantalla"
-						onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'sharing'})}>
-						<Square size={13} fill="currentColor" strokeWidth={0} />
-						<span>Dejar de compartir</span>
+			<footer className="stage-controls">
+				<div className="stage-controls-side" aria-hidden="true" />
+				<div className="stage-controls-main">
+					<div className="stage-group">
+						<button
+							type="button"
+							className={`stage-btn${voice.muted ? ' is-off' : ''}`}
+							title={voice.muted ? (voice.deafened ? 'Activar micrófono y audio' : 'Activar micrófono') : 'Silenciar'}
+							onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'muted'})}>
+							<Icon name={voice.muted ? 'micOff' : 'mic'} size={22} />
+						</button>
+						<button
+							type="button"
+							className={`stage-btn${voice.deafened ? ' is-off' : ''}`}
+							title={voice.deafened ? 'Activar audio' : 'Ensordecer y silenciar el micrófono'}
+							onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'deafened'})}>
+							<Icon name={voice.deafened ? 'headphonesOff' : 'headphones'} size={22} />
+						</button>
+					</div>
+					<div className="stage-group">
+						{voice.sharing ? (
+							<button
+								type="button"
+								className="stage-btn is-sharing"
+								title="Dejar de compartir la pantalla"
+								onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'sharing'})}>
+								<Square size={13} fill="currentColor" strokeWidth={0} />
+								<span>Dejar de compartir</span>
+							</button>
+						) : (
+							<button type="button" className="stage-btn" title="Compartir pantalla" onClick={() => openSharePicker()}>
+								<Icon name="screenShare" size={22} />
+							</button>
+						)}
+						<SoundboardButton className="stage-btn" iconSize={22} />
+					</div>
+					<button type="button" className="stage-leave" title="Desconectar" onClick={() => dispatch({type: 'leaveVoice'})}>
+						<Icon name="phoneOff" size={24} />
 					</button>
-				) : (
-					<button
-						type="button"
-						className="call-control"
-						title="Compartir pantalla"
-						// Se abre el selector con pantallas, ventanas y calidad.
-						onClick={() => openSharePicker()}>
-						<Icon name="screenShare" size={22} />
-					</button>
-				)}
-				<button
-					type="button"
-					className={`call-control${voice.deafened ? ' is-active' : ''}`}
-					title={voice.deafened ? 'Activar audio' : 'Ensordecer y silenciar el micrófono'}
-					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'deafened'})}>
-					<Icon name={voice.deafened ? 'headphonesOff' : 'headphones'} size={22} />
-				</button>
-				<button
-					type="button"
-					className="call-control is-danger"
-					title="Desconectar"
-					onClick={() => dispatch({type: 'leaveVoice'})}>
-					<Icon name="phoneOff" size={22} />
-				</button>
 				</div>
-				<div className="call-controls-spacer" aria-hidden="true" />
+				<div className="stage-controls-side is-right">
+					<StageVolume streams={watchedStreams} />
+					<button
+						type="button"
+						className="stage-tool"
+						title={fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+						aria-label={fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+						onClick={toggleFullscreen}>
+						{fullscreen ? <Minimize size={22} /> : <Maximize size={22} />}
+					</button>
+				</div>
 			</footer>
 
 			{menu && menuParticipant ? (
@@ -454,8 +548,8 @@ export function CallStage(): JSX.Element | null {
 					y={menu.y}
 					canVolume={menu.id !== state.me.id}
 					voice={{muted: menuParticipant.muted, deafened: menuParticipant.deafened}}
-					// Igual que en la barra: a otros sólo se les puede APLICAR el silencio; devolverse el
-					// micrófono o el audio lo hace esa persona. A uno mismo sí se le permite el interruptor.
+					// A otros sólo se les puede APLICAR el silencio; devolverse el micrófono o el audio lo
+					// hace esa persona. A uno mismo sí se le permite el interruptor.
 					muteLocked={menuParticipant.id !== state.me.id && menuParticipant.muted}
 					deafenLocked={menuParticipant.id !== state.me.id && menuParticipant.deafened}
 					onClose={() => setMenu(null)}

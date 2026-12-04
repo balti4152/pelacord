@@ -3,6 +3,9 @@ import {ColorAvatar, Icon} from '@/components/primitives';
 import {ProfileOverlay} from '@/components/ProfileOverlay';
 import {usePeerVolume} from '@/components/RemoteMedia';
 import {voiceMesh} from '@/lib/media';
+import {setMemberSoundVolume, useMemberSoundVolume} from '@/lib/soundboard';
+import {setStreamVolume, useStreamVolume} from '@/lib/streamWatch';
+import {useStore} from '@/state/store';
 import type {AvatarCrop, Member, ParticleDirection, Presence, VoiceParticipant} from '@/types';
 
 export interface UserLike {
@@ -155,7 +158,15 @@ export function UserContextMenu({
 	onDisconnect?: () => void;
 }): JSX.Element {
 	const volume = usePeerVolume(user.id);
-	const position = clampPosition(x, y, 15 * 16, 13 * 16);
+	const streamVolume = useStreamVolume(user.id);
+	const soundVolume = useMemberSoundVolume(user.id);
+	const {state} = useStore();
+	const isMe = user.id === state.me.id;
+	// La transmisión sólo si está compartiendo en MI llamada.
+	const sharing = Boolean(
+		state.voice.channelId && (state.voiceMembers[state.voice.channelId] ?? []).some((participant) => participant.id === user.id && participant.sharing),
+	);
+	const position = clampPosition(x, y, 15 * 16, (13 + (sharing ? 2.5 : 0) + (isMe ? 0 : 2.5)) * 16);
 	return (
 		<>
 			<div
@@ -219,8 +230,8 @@ export function UserContextMenu({
 					</button>
 				) : null}
 				{canVolume ? (
-					<label className="call-menu-volume">
-						<Icon name="speaker" size={16} />
+					<label className="call-menu-volume" title="Volumen de su voz">
+						<span className="call-menu-volume-label">Voz</span>
 						<input
 							type="range"
 							min={0}
@@ -230,6 +241,34 @@ export function UserContextMenu({
 							onChange={(event) => voiceMesh.setPeerVolume(user.id, Number(event.target.value))}
 						/>
 						<span className="call-menu-value">{Math.round(volume * 100)}%</span>
+					</label>
+				) : null}
+				{!isMe && sharing ? (
+					<label className="call-menu-volume" title="Volumen de su transmisión (aparte de su voz)">
+						<span className="call-menu-volume-label">Transmisión</span>
+						<input
+							type="range"
+							min={0}
+							max={1}
+							step={0.05}
+							value={streamVolume}
+							onChange={(event) => setStreamVolume(user.id, Number(event.target.value))}
+						/>
+						<span className="call-menu-value">{Math.round(streamVolume * 100)}%</span>
+					</label>
+				) : null}
+				{!isMe ? (
+					<label className="call-menu-volume" title="Volumen de los sonidos del soundboard que pone esta persona">
+						<span className="call-menu-volume-label">Soundboard</span>
+						<input
+							type="range"
+							min={0}
+							max={1}
+							step={0.05}
+							value={soundVolume}
+							onChange={(event) => setMemberSoundVolume(user.id, Number(event.target.value))}
+						/>
+						<span className="call-menu-value">{Math.round(soundVolume * 100)}%</span>
 					</label>
 				) : null}
 				<div className="call-menu-divider" />

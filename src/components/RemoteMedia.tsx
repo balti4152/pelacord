@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {type MeshRemote, voiceMesh} from '@/lib/media';
 import {getOutputVolume, routeMediaOutput, subscribeOutputVolume} from '@/lib/sounds';
+import {pruneWatched, useStreamVolumes, useWatchedStreams} from '@/lib/streamWatch';
 import {useStore} from '@/state/store';
 import {spatialVoices, useSpatialActive} from '@/world/spatialAudio';
 
@@ -71,7 +72,10 @@ function trackFingerprint(stream: MediaStream | null, kind: 'audio' | 'video'): 
 }
 
 const remoteFingerprint = (remotes: MeshRemote[]): string =>
-	remotes.map(({peerId, audio, video}) => `${peerId}:${trackFingerprint(audio, 'audio')}:${trackFingerprint(video, 'video')}`).join('|');
+	remotes
+		.map(({peerId, audio, video, screenAudio}) =>
+			`${peerId}:${trackFingerprint(audio, 'audio')}:${trackFingerprint(video, 'video')}:${trackFingerprint(screenAudio, 'audio')}`)
+		.join('|');
 
 export function useMeshRemotes(): MeshRemote[] {
 	// Los objetos de la malla se modifican en el lugar: se compara por contenido (ids de los streams).
@@ -158,6 +162,20 @@ export function RemoteAudio(): JSX.Element {
 	const peerVolumes = useMeshValue(() => voiceMesh.getPeerVolumes(), sameRecord);
 	const {state} = useStore();
 	const sinkId = state.settings.outputDeviceId;
+	const watched = useWatchedStreams();
+	const streamVolumes = useStreamVolumes();
+	// Quién está compartiendo según la presencia: una transmisión que terminó deja de "mirarse".
+	const voiceChannel = state.voice.channelId;
+	const sharingKey = (voiceChannel ? (state.voiceMembers[voiceChannel] ?? []) : [])
+		.filter((participant) => participant.sharing && participant.id !== state.me.id)
+		.map((participant) => participant.id)
+		.join(',');
+	const meSharing = Boolean(voiceChannel && state.voice.sharing);
+	useEffect(() => {
+		const sharing = sharingKey ? sharingKey.split(',') : [];
+		if (meSharing) sharing.push(state.me.id);
+		pruneWatched(sharing);
+	}, [sharingKey, meSharing, state.me.id]);
 	// En el mundo 3D las voces salen por el audio espacial (cada una desde su personaje): el <audio>
 	// queda mudo pero enganchado (Chromium lo necesita para que el stream fluya hacia WebAudio).
 	const spatial = useSpatialActive();
@@ -175,6 +193,16 @@ export function RemoteAudio(): JSX.Element {
 		<>
 			{remotes.map(({peerId, audio}) => audio && (
 				<AudioPlayer key={peerId} stream={audio} muted={deafened || spatial} volume={volume * (peerVolumes[peerId] ?? 1)} sinkId={sinkId} />
+			))}
+			{/* El sonido de cada transmisión: sólo la que uno está mirando, con su propio volumen. */}
+			{remotes.map(({peerId, screenAudio}) => screenAudio && watched.includes(peerId) && (
+				<AudioPlayer
+					key={`screen-${peerId}`}
+					stream={screenAudio}
+					muted={deafened}
+					volume={volume * (streamVolumes[peerId] ?? 1)}
+					sinkId={sinkId}
+				/>
 			))}
 		</>
 	);
@@ -198,10 +226,12 @@ export function useSpeakingIds(): string[] {
 	);
 }
 
-/** Devuelve el primer video remoto disponible y vivo (pantalla compartida por otro). */
+/** Devuelve la primera transmisión remota que estoy MIRANDO y que sigue viva. */
 export function useRemoteVideo(): MediaStream | null {
 	const remotes = useMeshRemotes();
+	const watched = useWatchedStreams();
 	for (const remote of remotes) {
+		if (!watched.includes(remote.peerId)) continue;
 		const track = remote.video?.getVideoTracks()[0];
 		// `muted` = el otro dejó de mandar (se corta con replaceTrack, sin renegociar).
 		if (remote.video && track && track.readyState === 'live' && !track.muted) return remote.video;

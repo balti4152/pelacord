@@ -1,6 +1,7 @@
 import {Square} from 'lucide-react';
 import {useMeshStates} from '@/components/RemoteMedia';
 import {Icon, IconButton} from '@/components/primitives';
+import {SoundboardButton} from '@/components/Soundboard';
 import {isDesktop} from '@/lib/desktop';
 import {openSharePicker} from '@/lib/sharePicker';
 import {useStore} from '@/state/store';
@@ -67,6 +68,7 @@ export function VoicePanel({onOpenVoice}: {onOpenVoice: () => void}): JSX.Elemen
 					onClick={() => dispatch({type: 'toggleVoiceFlag', flag: 'deafened'})}>
 					<Icon name={voice.deafened ? 'headphonesOff' : 'headphones'} size={18} />
 				</button>
+				<SoundboardButton className="voice-mini" iconSize={18} />
 			</div>
 		</div>
 	);
