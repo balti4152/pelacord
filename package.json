@@ -14,8 +14,8 @@
     "icons": "node scripts/make-icons.mjs",
     "electron": "electron .",
     "desktop": "electron .",
-    "dist": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder",
-    "release": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder --publish always",
+    "dist": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder && node scripts/prune-installers.mjs",
+    "release": "node scripts/fetch-yt-dlp.mjs && vite build && electron-builder --publish always && node scripts/prune-installers.mjs",
     "fetch-yt-dlp": "node scripts/fetch-yt-dlp.mjs --force"
   },
   "repository": {
