@@ -2741,8 +2741,12 @@ ipcMain.handle('pelacord:cache-avatar', async (_event, payload) => {
 /**
  * Windows necesita que el AppUserModelID coincida con el del acceso directo para que las
  * notificaciones aparezcan con el nombre y el ícono de la app (no como "Electron").
+ *
+ * Las pruebas de desarrollo (electron.exe) usan OTRO id: si comparten el de la app instalada,
+ * Windows termina mostrando la app como "Electron" en el buscador y en el menú Inicio.
  */
-app.setAppUserModelId('app.pelacord.desktop');
+const APP_USER_MODEL_ID = app.isPackaged ? 'app.pelacord.desktop' : 'app.pelacord.dev';
+app.setAppUserModelId(APP_USER_MODEL_ID);
 
 /**
  * Baja la foto de quien manda el mensaje para usarla como ícono de la notificación.
@@ -3206,7 +3210,7 @@ if (!gotLock) {
 	});
 
 	app.whenReady().then(() => {
-		if (process.platform === 'win32') app.setAppUserModelId('app.pelacord.desktop');
+		if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 		// yt-dlp se actualiza solo (canal nightly) al arrancar y cada 6 h: YouTube cambia seguido
 		// y un binario viejo deja de funcionar. Es best-effort: nunca bloquea ni molesta.
 		if (app.isPackaged) {
