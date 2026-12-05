@@ -90,6 +90,8 @@ export interface Member {
 	cachedUrls?: Record<string, string>;
 	/** Sube cuando el usuario cambia algo de su perfil: los demás vuelven a guardar sus imágenes. */
 	profileVersion?: number;
+	/** Cuándo se cambió el perfil propio por última vez (para sincronizarlo entre PCs). */
+	profileSavedAt?: number;
 	/** Última URL de avatar vista de ese peer (para saber cuándo volver a guardarla). */
 	lastAvatarUrl?: string;
 	bannerUrl?: string;

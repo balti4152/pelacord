@@ -30,6 +30,7 @@ import {
 	watermarks,
 } from '@/lib/messageLog';
 import {putChannel, putRecord, removeRemoteChannel, subscribeChannels, subscribeMessages} from '@/lib/remote';
+import {memberFromProfile, profileForDirectory, publishProfile, restorePatch, type StoredProfile, subscribeProfiles} from '@/lib/profileDirectory';
 import {playSound} from '@/lib/sounds';
 import {
 	SOUNDBOARD_CHANNEL,
@@ -836,7 +837,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 				if (urls.banner && (me.bannerP2P || /^(data|blob):/i.test(me.bannerUrl ?? ''))) Object.assign(patch, {bannerUrl: urls.banner, bannerP2P: false});
 				if (urls.particle && me.customParticleP2P) Object.assign(patch, {customParticle: urls.particle, customParticleP2P: false});
 				if (urls.deco && me.customDecoP2P) Object.assign(patch, {customDeco: urls.deco, customDecoP2P: false});
-				if (Object.keys(patch).length > 0) dispatch({type: 'updateProfile', patch});
+				if (Object.keys(patch).length > 0) dispatch({type: 'updateProfile', patch: {...patch, profileSavedAt: Date.now()}});
 			}).catch(() => {});
 		}, 6000);
 		// Se vuelve a preguntar cada tanto: la IP propia puede cambiar de red. Si estás en más de una
@@ -985,6 +986,7 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 					if (!alive) return;
 					// Sin respuesta del servidor igual se sacan las cuentas de prueba obvias.
 					const valid = ids && ids.length > 0 ? new Set(ids) : null;
+						validAccountIdsRef.current = valid;
 					const junk = /^(prueba|user-\d+$)/i;
 					const known = knownMembersRef.current;
 					const kept = Object.fromEntries(
@@ -1007,6 +1009,75 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		};
 	}, []);
 	const applyPresenceRef = useRef<(() => void) | null>(null);
+	const validAccountIdsRef = useRef<Set<string> | null>(null);
+
+	// Directorio de perfiles (Firestore): desde otra PC se ve la foto propia y la lista de
+	// "Desconectados" sin esperar a que los demás se conecten. Lo propio se sube recién después de
+	// leer lo guardado: si no, una compu nueva pisaría el perfil con uno vacío.
+	const storedMineRef = useRef<StoredProfile | null>(null);
+	const [directoryLoaded, setDirectoryLoaded] = useState(false);
+	useEffect(() => {
+		return subscribeProfiles((profiles) => {
+			const me = meRef.current;
+			const known = {...knownMembersRef.current};
+			let changed = false;
+			const junk = /^(prueba|user-\d+$)/i;
+			for (const profile of profiles) {
+				if (profile.id === me.id) {
+					storedMineRef.current = profile;
+					// Lo guardado es más nuevo que lo último cambiado en esta PC: se trae.
+					if ((profile.updatedAt ?? 0) > (me.profileSavedAt ?? 0)) {
+						const patch = restorePatch(me, profile);
+						dispatch({type: 'updateProfile', patch: {...patch, profileSavedAt: profile.updatedAt}});
+					}
+					continue;
+				}
+				const valid = validAccountIdsRef.current;
+				if (valid ? !valid.has(profile.id) : junk.test(profile.name ?? '')) continue;
+				// Los conectados ya traen su perfil fresco por la malla.
+				if (peersRef.current[profile.id]) continue;
+				const previous = known[profile.id];
+				if (previous && (previous.profileVersion ?? 0) > (profile.profileVersion ?? 0)) continue;
+				const next = memberFromProfile(profile, previous);
+				if (JSON.stringify(next) === JSON.stringify(previous)) continue;
+				known[profile.id] = next;
+				changed = true;
+			}
+			if (changed) {
+				knownMembersRef.current = known;
+				dispatch({type: 'setKnownMembers', knownMembers: known});
+				for (const profile of profiles) {
+					if (profile.id === me.id || !known[profile.id]) continue;
+					cachePeerAsset(profile.id, 'avatar', profile.avatarUrl, profile.profileVersion);
+					cachePeerAsset(profile.id, 'banner', profile.bannerUrl, profile.profileVersion);
+					cachePeerAsset(profile.id, 'deco', profile.customDeco, profile.profileVersion);
+					cachePeerAsset(profile.id, 'particle', profile.customParticle, profile.profileVersion);
+				}
+				applyPresenceRef.current?.();
+			}
+			setDirectoryLoaded(true);
+		});
+	}, []);
+
+	// Lo propio se sube cuando cambia (agrupado), sólo si es más nuevo que lo guardado.
+	const directorySig = JSON.stringify(profileForDirectory(state.me));
+	useEffect(() => {
+		if (!directoryLoaded) return;
+		const timer = setTimeout(() => {
+			const me = meRef.current;
+			const stored = storedMineRef.current;
+			if (stored) {
+				// Lo guardado es más nuevo (se está trayendo) o ya está igual: no se sube nada.
+				if ((me.profileSavedAt ?? 0) < (stored.updatedAt ?? 0)) return;
+				const {updatedAt: _updatedAt, ...storedFields} = stored;
+				if (JSON.stringify(profileForDirectory(me)) === JSON.stringify(storedFields)) return;
+			}
+			const savedAt = me.profileSavedAt ?? Date.now();
+			if (!me.profileSavedAt) dispatch({type: 'updateProfile', patch: {profileSavedAt: savedAt}});
+			void publishProfile({...me, profileSavedAt: savedAt}).catch((error) => console.warn('[pelacord] no se pudo guardar el perfil', error?.message ?? error));
+		}, 3000);
+		return () => clearTimeout(timer);
+	}, [directoryLoaded, directorySig]);
 
 	const applyPresence = useCallback(() => {
 		const me = meRef.current;
@@ -1441,7 +1512,8 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		// en disco (si no, seguirían mostrando la vieja cuando el otro esté desconectado).
 		const assetKeys = ['avatarUrl', 'bannerUrl', 'customDeco', 'customParticle', 'decoImage', 'particleImage'];
 		const touchesAssets = Object.keys(patch).some((key) => assetKeys.includes(key));
-		dispatch({type: 'updateProfile', patch: touchesAssets ? {...patch, profileVersion: Date.now()} : patch});
+		const savedAt = Date.now();
+		dispatch({type: 'updateProfile', patch: touchesAssets ? {...patch, profileVersion: savedAt, profileSavedAt: savedAt} : {...patch, profileSavedAt: savedAt}});
 	}, []);
 	const updateSettings = useCallback((patch: Partial<Settings>) => dispatch({type: 'updateSettings', patch}), []);
 	const setCssVariable = useCallback((name: string, value: string) => dispatch({type: 'setCssVariable', name, value}), []);
