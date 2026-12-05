@@ -68,7 +68,7 @@ class Pela(private val context: Context) {
         private set
     var connected by mutableStateOf(false)
         private set
-    var channels by mutableStateOf(DEFAULT_CHANNELS)
+    var channels by mutableStateOf(loadChannels())
         private set
     /** Mensajes vivos por canal, ordenados. */
     var messages by mutableStateOf<Map<String, List<Msg>>>(emptyMap())
@@ -105,6 +105,8 @@ class Pela(private val context: Context) {
     private var seq = 0L
     private var joinedAt: Long? = null
     private val voiceSession get() = joinedAt?.let { "$session:$it" }
+    /** Desde cuándo estoy en la llamada (para el reloj de la pantalla de llamada). */
+    val callStartedAt get() = joinedAt
 
     private val log = HashMap<String, Msg>()
     private val synced = HashSet<String>()
@@ -193,18 +195,39 @@ class Pela(private val context: Context) {
 
     fun onForeground() {
         mesh?.poke()
+        refreshChannels()
         activeChannel?.let { fetchHistory(it) }
     }
 
     // ---------- Canales y mensajes ----------
 
+    /** La última lista que dio Firestore: así no se ven canales de ejemplo si al abrir falla la red. */
+    private fun loadChannels(): List<Channel> {
+        val text = prefs.getString("channels", null) ?: return DEFAULT_CHANNELS
+        return runCatching {
+            val list = JSONArray(text)
+            (0 until list.length()).map { list.getJSONObject(it) }
+                .map { Channel(it.getString("id"), it.getString("type"), it.getString("name"), it.optString("category")) }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: DEFAULT_CHANNELS
+    }
+
+    private var channelsJob: kotlinx.coroutines.Job? = null
+
     fun refreshChannels() {
-        scope.launch {
-            runCatching { Cloud.channels() }.onSuccess { list ->
-                if (list.isNotEmpty()) {
-                    channels = list.filter { it.id != SOUNDBOARD_CHANNEL && (it.type == "text" || it.type == "voice") }
+        if (channelsJob?.isActive == true) return
+        channelsJob = scope.launch {
+            // Si falla (la red todavía no volvió), se reintenta unas veces antes de rendirse.
+            for (attempt in 0 until 6) {
+                val list = runCatching { Cloud.channels() }.getOrNull()
+                if (!list.isNullOrEmpty()) {
+                    val shown = list.filter { it.id != SOUNDBOARD_CHANNEL && (it.type == "text" || it.type == "voice") }
                         .sortedWith(compareBy({ it.type != "text" }, { it.name.lowercase() }))
+                    channels = shown
+                    val saved = JSONArray(shown.map { JSONObject().put("id", it.id).put("type", it.type).put("name", it.name).put("category", it.category) })
+                    prefs.edit().putString("channels", saved.toString()).apply()
+                    return@launch
                 }
+                kotlinx.coroutines.delay(2000L shl attempt)
             }
         }
     }
