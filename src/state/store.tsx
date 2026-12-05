@@ -1,6 +1,7 @@
 import {createContext, type Dispatch, type ReactNode, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {type PeerPresence, getDesktopTransport, peerToParticipant, presenceSession, voiceSessionId} from '@/lib/desktop';
 import {isRemoteEnabled} from '@/lib/firebase';
+import {accountOfPeer, isExtraDevice, numberDevices} from '@/lib/devices';
 import type {MusicState, MusicTrack} from '@/lib/musicQueue';
 import {
 	type MovieMedia,
@@ -1086,9 +1087,16 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 		const online: Member[] = [];
 		const onlineIds = new Set<string>();
 		const known = {...knownMembersRef.current};
+		// Dispositivos extra de una cuenta (`<cuenta>~<dispositivo>`, por ejemplo el celular): no son
+		// otra persona en la lista, pero en la llamada aparecen como una entrada más ("balti 2").
+		const devices: PeerPresence[] = [];
 
 		for (const peer of Object.values(peersRef.current)) {
 			if (peer.id === me.id) continue;
+			if (isExtraDevice(peer.id)) {
+				devices.push(peer);
+				continue;
+			}
 			onlineIds.add(peer.id);
 			const previous = known[peer.id];
 			/**
@@ -1174,12 +1182,30 @@ export function StoreProvider({children}: {children: ReactNode}): JSX.Element {
 			}
 			sharingRef.current[peer.id] = peer.sharing;
 		}
+		for (const peer of devices) {
+			const account = accountOfPeer(peer.id);
+			const base = account === me.id ? me : (online.find((member) => member.id === account) ?? known[account]);
+			// Si la cuenta sólo está conectada desde el celular, igual figura como conectada.
+			if (base && account !== me.id && !onlineIds.has(account)) {
+				onlineIds.add(account);
+				online.push({...base, presence: 'online', avatarUrl: base.cachedAvatar ?? base.avatarUrl});
+			}
+			if (peer.channelId) {
+				const flags = {id: peer.id, voiceSession: peer.voiceSession, muted: peer.muted, deafened: peer.deafened, sharing: peer.sharing};
+				// El celular no trae el perfil completo: se toman la foto y el color de la cuenta.
+				const participant = base
+					? toParticipant(base, {...flags, avatarUrl: base.cachedAvatar ?? base.avatarUrl})
+					: peerToParticipant(peer);
+				voiceMembers[peer.channelId] = [...(voiceMembers[peer.channelId] ?? []), participant];
+			}
+		}
 		if (voice.channelId) {
 			voiceMembers[voice.channelId] = [
 				...(voiceMembers[voice.channelId] ?? []),
-				toParticipant(me, {muted: voice.muted, deafened: voice.deafened, sharing: voice.sharing}),
+				toParticipant(me, {muted: voice.muted, deafened: voice.deafened, sharing: voice.sharing, voiceSession: voiceSessionId(voice.joinedAt)}),
 			];
 		}
+		for (const channelId of Object.keys(voiceMembers)) voiceMembers[channelId] = numberDevices(voiceMembers[channelId]);
 		// Los que ya no están online siguen apareciendo, pero en gris y con su foto guardada.
 		const offline = Object.values(known)
 			.filter((member) => member.id !== me.id && !onlineIds.has(member.id))

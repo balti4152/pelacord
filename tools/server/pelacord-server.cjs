@@ -25,7 +25,14 @@ const TURN_SECRET = process.env.TURN_SECRET || '';
 const TURN_HOST = process.env.TURN_HOST || '';
 const RELAY_ID = `server-${crypto.randomUUID()}`;
 const TYPES = new Set(['presence', 'music', 'movie-room', 'world', 'signal', 'messages', 'command', 'leave']);
-const PEER_ID = /^[\w-]{1,80}$/;
+// Un dispositivo extra de una cuenta (el celular, otra PC) entra como `<cuenta>~<dispositivo>`:
+// conserva la identidad de la cuenta sin echar a la sesión que ya estaba.
+const PEER_ID = /^[\w-]{1,80}(~[\w-]{1,32})?$/;
+
+/** La cuenta a la que pertenece un peerId (sin el sufijo del dispositivo). */
+function accountOf(peerId) {
+	return String(peerId).split('~')[0];
+}
 
 if (!KEY) {
 	console.error('Falta PELACORD_KEY');
@@ -86,7 +93,7 @@ function onMessage(socket, raw) {
 	if (type === 'hello') {
 		const current = socketIds.get(socket);
 		if (current) return;
-		if (socket.accountId && socket.accountId !== from) {
+		if (socket.accountId && socket.accountId !== accountOf(from)) {
 			socket.close(4003, 'cuenta');
 			return;
 		}
