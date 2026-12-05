@@ -1,4 +1,4 @@
-import type {CSSProperties} from 'react';
+import {type CSSProperties, useEffect, useState} from 'react';
 import {ColorAvatar, Icon} from '@/components/primitives';
 import {ProfileOverlay} from '@/components/ProfileOverlay';
 import {usePeerVolume} from '@/components/RemoteMedia';
@@ -122,6 +122,30 @@ function clampPosition(x: number, y: number, width: number, height: number): {le
 	};
 }
 
+/** Ping y camino de la conexión con alguien de la llamada (se actualiza cada 2 s). */
+function LinkInfo({peerId}: {peerId: string}): JSX.Element | null {
+	const [stats, setStats] = useState<Awaited<ReturnType<typeof voiceMesh.getLinkStats>>>(null);
+	useEffect(() => {
+		let alive = true;
+		const read = () => void voiceMesh.getLinkStats(peerId).then((next) => { if (alive) setStats(next); });
+		read();
+		const timer = setInterval(read, 2000);
+		return () => {
+			alive = false;
+			clearInterval(timer);
+		};
+	}, [peerId]);
+	if (!stats || stats.rttMs === null) return null;
+	// Demora aproximada de su voz hasta vos: medio ping + el buffer de audio + ~40 ms de codificar y sonar.
+	const delay = Math.round(stats.rttMs / 2 + (stats.bufferMs ?? 0) + 40);
+	return (
+		<div className="call-menu-link" title="Ping: ida y vuelta de la conexión. Buffer: audio que se guarda para que no se corte.">
+			<span>Ping {stats.rttMs} ms · {stats.relay ? 'por el servidor' : 'directo'}</span>
+			<span>Demora de su voz ~{delay} ms{stats.bufferMs !== null ? ` (buffer ${stats.bufferMs} ms)` : ''}</span>
+		</div>
+	);
+}
+
 /** Menú contextual de usuario (click derecho), estilo Discord. Solo acciones reales. */
 export function UserContextMenu({
 	user,
@@ -166,7 +190,7 @@ export function UserContextMenu({
 	const sharing = Boolean(
 		state.voice.channelId && (state.voiceMembers[state.voice.channelId] ?? []).some((participant) => participant.id === user.id && participant.sharing),
 	);
-	const position = clampPosition(x, y, 15 * 16, (13 + (sharing ? 2.5 : 0) + (isMe ? 0 : 2.5)) * 16);
+	const position = clampPosition(x, y, 15 * 16, (13 + (sharing ? 2.5 : 0) + (isMe ? 0 : 2.5) + (!isMe && canVolume ? 2.5 : 0)) * 16);
 	return (
 		<>
 			<div
@@ -257,6 +281,7 @@ export function UserContextMenu({
 						<span className="call-menu-value">{Math.round(streamVolume * 100)}%</span>
 					</label>
 				) : null}
+				{!isMe && canVolume ? <LinkInfo peerId={user.id} /> : null}
 				{!isMe ? (
 					<label className="call-menu-volume" title="Volumen de los sonidos del soundboard que pone esta persona">
 						<span className="call-menu-volume-label">Soundboard</span>

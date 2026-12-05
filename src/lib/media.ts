@@ -44,8 +44,12 @@ function plainSdp(description: RTCSessionDescription | null): RTCSessionDescript
  * Se aplica a la descripción del OTRO (la que define cómo mando yo); el techo real lo sigue poniendo
  * el maxBitrate del encoding (lo elegido al compartir).
  */
-const VIDEO_START_KBPS = 8000;
-const VIDEO_MIN_KBPS = 2500;
+// OJO con el piso: antes era 2500 kbps (y arrancaba en 8000). Con eso WebRTC NO podía bajar el
+// video aunque la subida de quien comparte no diera abasto (y en la malla manda una copia por cada
+// persona): los paquetes se encolaban en el router y la VOZ, que va por la misma conexión, llegaba
+// con 1-2 s de demora. Ahora el piso es bajo y el control de congestión baja el video a tiempo.
+const VIDEO_START_KBPS = 4000;
+const VIDEO_MIN_KBPS = 300;
 const VIDEO_MAX_KBPS = 50000;
 export function boostVideoSdp(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
 	if (!description.sdp) return description;
@@ -537,8 +541,10 @@ export class VoiceMesh {
 		const screen = this.screen;
 		if (!screen) return false;
 		for (const track of screen.getVideoTracks()) {
-			// Pantalla = nitidez. 'motion' es para cámaras y emborrona el contenido de pantalla.
-			track.contentHint = 'detail';
+			// Con 30 fps o más se comparte algo que se mueve (un juego, un video): se prioriza la
+			// fluidez. Con 'detail', cuando la subida no alcanzaba, Chromium mantenía la resolución y
+			// bajaba los cuadros: la transmisión caía a 3-15 fps. Con pocos fps (texto, código) sigue la nitidez.
+			track.contentHint = this.screenOptions.frameRate >= 30 ? 'motion' : 'detail';
 			track.addEventListener('ended', () => { if (this.screen === screen) this.stopScreen(); }, {once: true});
 			// Forzar el tamaño/fps de captura (a veces las constraints de getDisplayMedia se ignoran).
 			const {width, height, frameRate} = this.screenOptions;
@@ -805,6 +811,8 @@ export class VoiceMesh {
 			if (roles.voice.track !== voiceTrack) await roles.voice.replaceTrack(voiceTrack).catch(() => {});
 		} else if (voiceTrack && audio) {
 			roles.voice = pc.addTrack(voiceTrack, audio);
+			this.tuneVoiceSender(roles.voice);
+			setTimeout(() => this.tuneVoiceSender(roles.voice as RTCRtpSender), 800);
 		} else if (this.micUnavailable && this.peerSessions.get(peerId) && this.myId < peerId &&
 			!pc.getTransceivers().some(({receiver}) => receiver.track.kind === 'audio')) {
 			// Aun con el micrófono denegado, quien inicia puede ofrecer recibir la voz del otro.
@@ -863,15 +871,69 @@ export class VoiceMesh {
 			parameters.encodings[0].maxBitrate = this.screenBitrate();
 			parameters.encodings[0].maxFramerate = this.screenOptions.frameRate;
 			parameters.encodings[0].scaleResolutionDownBy = 1;
-			parameters.encodings[0].priority = 'high';
-			parameters.encodings[0].networkPriority = 'high';
-			// Pantalla: mantener la NITIDEZ (no 'maintain-framerate', que baja resolución y emborrona).
-			parameters.degradationPreference = 'maintain-resolution';
+			// La voz va primero: si no alcanza la subida, se resiente la pantalla y no la conversación.
+			parameters.encodings[0].priority = 'low';
+			parameters.encodings[0].networkPriority = 'low';
+			// 'balanced': si la subida no alcanza baja un poco la resolución Y los fps, en vez de
+			// sostener la resolución a costa de caer a 3 fps (lo que pasaba con 'maintain-resolution').
+			parameters.degradationPreference = this.screenOptions.frameRate >= 30 ? 'balanced' : 'maintain-resolution';
 			void sender.setParameters(parameters).catch(() => {});
 		} catch {
 			// ignore
 		}
 	}
+
+	/** La voz con prioridad alta (reparto del ancho de banda y marca de red para el router). */
+	private tuneVoiceSender(sender: RTCRtpSender): void {
+		try {
+			const parameters = sender.getParameters();
+			if (!parameters.encodings || parameters.encodings.length === 0) return;
+			parameters.encodings[0].priority = 'high';
+			parameters.encodings[0].networkPriority = 'high';
+			void sender.setParameters(parameters).catch(() => {});
+		} catch {
+			// ignore
+		}
+	}
+
+	/**
+	 * Cómo está la conexión con alguien: ping (ida y vuelta), si va directo o por el servidor (TURN)
+	 * y cuánto audio espera en el buffer antes de sonar. Sirve para ver de dónde sale una demora.
+	 */
+	async getLinkStats(peerId: string): Promise<{rttMs: number | null; relay: boolean | null; bufferMs: number | null} | null> {
+		const pc = this.pcs.get(peerId);
+		if (!pc) return null;
+		const report = await pc.getStats().catch(() => null);
+		if (!report) return null;
+		let rttMs: number | null = null;
+		let relay: boolean | null = null;
+		let bufferMs: number | null = null;
+		const byId = new Map<string, Record<string, unknown>>();
+		report.forEach((stat: Record<string, unknown>) => byId.set(stat.id as string, stat));
+		for (const stat of byId.values()) {
+			if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && (stat.nominated || stat.selected)) {
+				if (typeof stat.currentRoundTripTime === 'number') rttMs = Math.round(stat.currentRoundTripTime * 1000);
+				const local = byId.get(stat.localCandidateId as string);
+				const remote = byId.get(stat.remoteCandidateId as string);
+				relay = local?.candidateType === 'relay' || remote?.candidateType === 'relay';
+			}
+			if (stat.type === 'inbound-rtp' && stat.kind === 'audio' && typeof stat.jitterBufferDelay === 'number' && typeof stat.jitterBufferEmittedCount === 'number') {
+				const previous = this.bufferSamples.get(`${peerId}:${stat.id as string}`);
+				const delay = stat.jitterBufferDelay as number;
+				const count = stat.jitterBufferEmittedCount as number;
+				this.bufferSamples.set(`${peerId}:${stat.id as string}`, {delay, count});
+				const deltaCount = previous ? count - previous.count : count;
+				const deltaDelay = previous ? delay - previous.delay : delay;
+				if (deltaCount > 0) {
+					const ms = Math.round((deltaDelay / deltaCount) * 1000);
+					bufferMs = bufferMs === null ? ms : Math.max(bufferMs, ms);
+				}
+			}
+		}
+		return {rttMs, relay, bufferMs};
+	}
+
+	private bufferSamples = new Map<string, {delay: number; count: number}>();
 
 	private drop(peerId: string): void {
 		this.cancelRestart(peerId);
