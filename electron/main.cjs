@@ -34,7 +34,13 @@ const DISCOVERY_PORT = Number(process.env.PELACORD_DISCOVERY_PORT || 7787);
 const DEV_URL = process.env.PELACORD_DEV_URL || 'http://localhost:5175';
 
 // WebRTC: sin esto, Chromium esconde las IPs locales con mDNS y los peers no se ven por ZeroTier.
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
+// CalculateNativeWinOcclusion: Windows avisaba "ventana tapada" con un juego en pantalla completa
+// y Chromium la trataba como oculta (menos prioridad para la llamada).
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+// Que la llamada no pierda prioridad cuando la app queda atrás de un juego (como hace Discord).
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 // Protocolo propio para reproducir videos cacheados temporalmente.
 protocol.registerSchemesAsPrivileged([
@@ -50,6 +56,35 @@ app.commandLine.appendSwitch('enable-features', 'AcceleratedVideoEncoder,Acceler
 
 let mainWindow = null;
 let tray = null;
+
+/**
+ * Prioridad "por encima de lo normal" para todos los procesos de PelaCord (ventana, audio, GPU,
+ * red). Con un juego usando el 100% de la CPU, Windows repartía el tiempo parejo y el audio de la
+ * llamada se trababa: la voz se capturaba y mandaba a los tirones (ping de 250 ms y 2 s de buffer
+ * del otro lado). Es lo mismo que hace Discord con su motor de voz. Se repite porque Chromium crea
+ * procesos nuevos (el de audio arranca recién al entrar a la llamada).
+ */
+const raisedPids = new Set();
+function raiseProcessPriority() {
+	if (process.platform !== 'win32') return;
+	try {
+		for (const metric of app.getAppMetrics()) {
+			if (raisedPids.has(metric.pid)) continue;
+			try {
+				os.setPriority(metric.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+				raisedPids.add(metric.pid);
+			} catch {
+				// un proceso que ya terminó o sin permiso: se ignora
+			}
+		}
+	} catch {
+		// se ignora
+	}
+}
+app.whenReady().then(() => {
+	raiseProcessPriority();
+	setInterval(raiseProcessPriority, 5000);
+});
 /** Cerrar la ventana la esconde (como Discord); sólo se sale de verdad desde la bandeja. */
 let isQuitting = false;
 let myPeerId = null;
@@ -732,6 +767,10 @@ function createWindow() {
 			// El reproductor de películas usa <webview>: es la única forma de controlar el video de
 			// otro origen (leer su tiempo, mandarle play/pausa/seek) y de taparle los clics.
 			webviewTag: true,
+			// La llamada tiene que seguir a full con la ventana minimizada o tapada por un juego.
+			// Sin esto Chromium "manda al fondo" a la ventana: le baja la prioridad al proceso donde
+			// corre WebRTC y, con un juego al 100% de CPU, la voz llegaba con 2 s de demora.
+			backgroundThrottling: false,
 		},
 	});
 	/**
