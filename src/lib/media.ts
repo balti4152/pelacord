@@ -1,4 +1,4 @@
-import {getDesktopTransport} from '@/lib/desktop';
+import {getDesktopTransport, type NetworkAddress} from '@/lib/desktop';
 
 export interface MeshRemote {
 	peerId: string;
@@ -73,6 +73,73 @@ export function boostVideoSdp(description: RTCSessionDescriptionInit): RTCSessio
 }
 
 const FALLBACK_ICE: RTCIceServer[] = [{urls: 'stun:stun.l.google.com:19302'}];
+
+/**
+ * Filtro de caminos de la llamada: NUNCA por redes virtuales (ZeroTier, Hamachi, VPN).
+ *
+ * ZeroTier arranca solo con Windows. Con su placa activa, WebRTC encontraba un camino "directo"
+ * por ahí y lo elegía, pero ZeroTier reenvía el tráfico por sus servidores: 15 s de ping, la voz
+ * con 7 s de demora y "Reconectando...". Ahora:
+ * - Mis candidatos de una placa virtual no se mandan.
+ * - Los candidatos "host" del otro sólo se usan si están en MI red local (misma casa); IPv6
+ *   público también (es directo de verdad). Todo lo demás va por STUN (IP pública) o TURN.
+ */
+type NetworkInfo = {real: NetworkAddress[]; virtual: NetworkAddress[]};
+let networkInfo: NetworkInfo | null = null;
+let networkInfoAt = 0;
+
+async function refreshNetworks(): Promise<void> {
+	if (networkInfo && Date.now() - networkInfoAt < 30000) return;
+	try {
+		const next = await getDesktopTransport()?.getNetworks?.();
+		if (next) {
+			networkInfo = next;
+			networkInfoAt = Date.now();
+		}
+	} catch {
+		// sin datos: se aplica la regla estricta
+	}
+}
+
+function ipv4Int(ip: string): number | null {
+	const parts = ip.split('.').map(Number);
+	if (parts.length !== 4 || parts.some((part) => !(part >= 0 && part <= 255))) return null;
+	return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+
+function candidateParts(candidate: RTCIceCandidateInit | RTCIceCandidate): {address: string; type: string} | null {
+	const fields = (candidate.candidate ?? '').replace(/^a=/, '').split(' ');
+	const typIndex = fields.indexOf('typ');
+	if (fields.length < 8 || typIndex < 0) return null;
+	return {address: fields[4], type: fields[typIndex + 1]};
+}
+
+/** ¿Mando este candidato propio? No, si sale de una placa virtual. */
+export function allowLocalCandidate(candidate: RTCIceCandidateInit | RTCIceCandidate): boolean {
+	const parts = candidateParts(candidate);
+	if (!parts || parts.type !== 'host') return true;
+	return !networkInfo?.virtual.some((entry) => entry.address === parts.address);
+}
+
+/** ¿Uso este candidato del otro? Un "host" sólo si es de mi misma red local (o IPv6 público). */
+export function allowRemoteCandidate(candidate: RTCIceCandidateInit): boolean {
+	const parts = candidateParts(candidate);
+	if (!parts || parts.type !== 'host') return true;
+	const address = parts.address;
+	if (address.endsWith('.local')) return true;
+	if (address.includes(':')) {
+		// IPv6 global (2xxx/3xxx) es un camino directo real; Hamachi usa 2620:9b::, ZeroTier fc/fd.
+		return /^[23]/i.test(address) && !/^2620:9b:/i.test(address);
+	}
+	const value = ipv4Int(address);
+	if (value === null || !networkInfo) return false;
+	return networkInfo.real.some((entry) => {
+		if (entry.family !== 'IPv4') return false;
+		const base = ipv4Int(entry.address);
+		const mask = ipv4Int(entry.netmask);
+		return base !== null && mask !== null && ((value & mask) >>> 0) === ((base & mask) >>> 0);
+	});
+}
 
 async function loadIceServers(): Promise<RTCIceServer[]> {
 	try {
@@ -603,7 +670,7 @@ export class VoiceMesh {
 		// TURN del servidor central: sin ZeroTier, es lo que deja conectar la voz entre dos casas
 		// cuyos routers no se dejan atravesar. Se revisa de nuevo después del await (otra llamada
 		// pudo haber creado la conexión mientras tanto).
-		const iceServers = await loadIceServers();
+		const [iceServers] = await Promise.all([loadIceServers(), refreshNetworks()]);
 		const existing = this.pcs.get(peerId);
 		if (existing) return existing;
 		const pc = new RTCPeerConnection({iceServers});
@@ -620,6 +687,7 @@ export class VoiceMesh {
 			if (this.pcs.get(peerId) !== pc) return;
 			const diagnostics = this.diagnostics.get(peerId);
 			if (event.candidate) {
+				if (!allowLocalCandidate(event.candidate)) return;
 				if (diagnostics) diagnostics.sent += 1;
 				this.send(peerId, {kind: 'candidate', candidate: event.candidate.toJSON()});
 				this.emit();
@@ -1193,6 +1261,7 @@ export class VoiceMesh {
 		if (payload.kind === 'candidate' && payload.candidate) {
 			const diagnostics = this.diagnostics.get(from);
 			if (diagnostics) diagnostics.received += 1;
+			if (!allowRemoteCandidate(payload.candidate)) return;
 			if (!this.remoteReady.has(from)) {
 				const queue = this.pendingCandidates.get(from) ?? [];
 				queue.push(payload.candidate);

@@ -6,6 +6,12 @@ export function voiceSessionId(joinedAt: number | null): string | undefined {
 	return joinedAt === null ? undefined : `${presenceSession}:${joinedAt}`;
 }
 
+export interface NetworkAddress {
+	address: string;
+	netmask: string;
+	family: 'IPv4' | 'IPv6';
+}
+
 export interface Account {
 	id: string;
 	email: string;
@@ -112,6 +118,8 @@ interface DesktopTransport {
 	logoutAccount?(): Promise<{ok: boolean}>;
 	/** STUN/TURN para la voz y el video (credenciales temporales del servidor). */
 	getIceServers?(): Promise<RTCIceServer[]>;
+	/** Direcciones de mis placas de red, separando las virtuales (ZeroTier, Hamachi, VPN). */
+	getNetworks?(): Promise<{real: NetworkAddress[]; virtual: NetworkAddress[]}>;
 	getDesktopSources(): Promise<DesktopSource[]>;
 	selectSource(id: string): Promise<boolean>;
 	getFileEndpoint(): Promise<{host: string; port: number}>;

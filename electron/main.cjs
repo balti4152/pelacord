@@ -130,11 +130,10 @@ function presentPeer(id, payload) {
 
 function selectPeerSocket(id) {
 	const previous = peers.get(id);
-	const zeroTier = localInterfaces().filter((entry) => entry.isZeroTier);
 	const score = (socket) => {
 		const info = sockets.get(socket);
-		return (zeroTier.some((entry) => entry.address === info.localAddress) ? 2 : 0) +
-			(Number(info.outgoing === (myPeerId < id)));
+		// Una conexión por una red virtual (ZeroTier, Hamachi) es la peor opción: va última.
+		return (inVirtualSubnet(info.localAddress) ? 0 : 2) + (Number(info.outgoing === (myPeerId < id)));
 	};
 	let best = previous?.readyState === WebSocket.OPEN && socketIds.has(previous) ? previous : null;
 	for (const [socket, peerId] of socketIds) {
@@ -192,11 +191,54 @@ function localInterfaces() {
 				address: address.address,
 				netmask: address.netmask,
 				isZeroTier: /zerotier|^zt/i.test(name),
+				isVirtual: VIRTUAL_ADAPTER.test(name),
 			});
 		}
 	}
 	return result;
 }
+
+/**
+ * Redes virtuales (ZeroTier, Hamachi, VPNs, máquinas virtuales). Ya no se usan para nada: todo va
+ * por el servidor o por WebRTC con STUN/TURN. Si la llamada o la malla pasaban por una de estas
+ * (ZeroTier arranca solo con Windows), el tráfico daba la vuelta por sus servidores de reenvío:
+ * "directo" en el cartel, pero 15 s de ping y "Reconectando...".
+ */
+const VIRTUAL_ADAPTER = /zerotier|^zt|hamachi|radmin|tailscale|wireguard|openvpn|nordlynx|proton|warp|vpn|tap|tun|vethernet|hyper-v|wsl|virtualbox|vmware|docker|loopback/i;
+
+function ipv4ToInt(ip) {
+	const parts = String(ip).split('.').map(Number);
+	if (parts.length !== 4 || parts.some((part) => !(part >= 0 && part <= 255))) return null;
+	return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+
+/** ¿La IP cae dentro de la red de alguna de mis placas virtuales? */
+function inVirtualSubnet(ip) {
+	const value = ipv4ToInt(String(ip || '').replace(/^::ffff:/, ''));
+	if (value === null) return false;
+	return localInterfaces().some((entry) => {
+		if (!entry.isVirtual) return false;
+		const base = ipv4ToInt(entry.address);
+		const mask = ipv4ToInt(entry.netmask);
+		return base !== null && mask !== null && ((value & mask) >>> 0) === ((base & mask) >>> 0);
+	});
+}
+
+/** Direcciones de las placas de red (IPv4 e IPv6), marcando las virtuales. Para filtrar la llamada. */
+function networkSummary() {
+	const real = [];
+	const virtual = [];
+	for (const [name, addresses] of Object.entries(os.networkInterfaces())) {
+		for (const address of addresses ?? []) {
+			if (address.internal) continue;
+			const entry = {address: address.address, netmask: address.netmask, family: address.family === 'IPv6' || address.family === 6 ? 'IPv6' : 'IPv4'};
+			(VIRTUAL_ADAPTER.test(name) ? virtual : real).push(entry);
+		}
+	}
+	return {real, virtual};
+}
+
+ipcMain.handle('pelacord:networks', () => networkSummary());
 
 function broadcastAddress(ip, netmask) {
 	const ipParts = ip.split('.').map(Number);
@@ -220,6 +262,7 @@ function listenForAnnouncements() {
 			return;
 		}
 		if (message?.type !== 'announce' || typeof message.id !== 'string' || !message.id || message.id === myPeerId) return;
+		if (inVirtualSubnet(rinfo.address)) return;
 		connectPeer(rinfo.address, Number(message.port), message.id);
 	});
 	discoverySocket.bind(DISCOVERY_PORT, () => {
@@ -258,9 +301,8 @@ function announce() {
 	for (const {host, port} of manualPeers) connectPeer(host, port);
 	if (!discoveryReady) return;
 	const payload = Buffer.from(JSON.stringify({type: 'announce', id: myPeerId, name: myName, port: listenPort}));
-	const interfaces = localInterfaces();
-	const zeroTier = interfaces.filter((entry) => entry.isZeroTier);
-	const selected = zeroTier.length > 0 ? zeroTier : interfaces;
+	// Sólo la red de verdad (la de tu casa): por ZeroTier/Hamachi ya no se busca a nadie.
+	const selected = localInterfaces().filter((entry) => !entry.isVirtual && !entry.address.startsWith('169.254.'));
 	const active = new Set(selected.map((entry) => entry.address));
 	for (const [address, sender] of discoverySenders) {
 		if (active.has(address)) continue;
@@ -390,6 +432,11 @@ function createSignallingServer(port) {
 	const wss = new WebSocketServer({server});
 	wss.on('error', () => {}); // The listener reports bind failures through the HTTP server.
 	wss.on('connection', (socket, request) => {
+		// Alguien con una versión vieja que entra por ZeroTier/Hamachi: se corta, va por el servidor.
+		if (inVirtualSubnet(request.socket.remoteAddress)) {
+			socket.terminate();
+			return;
+		}
 		attachSocket(socket, request.socket, false);
 		socket.on('message', (raw) => handleMessage(socket, raw));
 		socket.on('close', () => dropSocket(socket));
@@ -2317,17 +2364,10 @@ function restoreSharedFiles() {
 }
 
 function localAddress() {
+	// La red de verdad de la casa; nunca ZeroTier, Hamachi ni placas de máquinas virtuales (con una
+	// de esas los demás no podían bajar la foto ni los archivos, y si era ZeroTier todo iba lentísimo).
 	const all = localInterfaces();
-	const zt = all.filter((entry) => entry.isZeroTier);
-	const connectedAddresses = new Set([...peers.values()].map((socket) => sockets.get(socket)?.localAddress));
-	const shared = zt.find((entry) => connectedAddresses.has(entry.address));
-	if (shared) return shared.address;
-	if (zt.length > 0) return zt[0].address;
-	// Si no se detecta ZeroTier, se EVITAN los adaptadores virtuales (WSL, Hyper-V, VirtualBox,
-	// VMware, etc.): si se elige uno de esos, los demás no pueden bajar la foto ni los archivos de
-	// este equipo (era justo el caso de "no me ve la foto de perfil").
-	const virtuales = /wsl|hyper-v|vethernet|virtualbox|vmware|loopback|docker|tailscale|radmin|hamachi|tap|tun/i;
-	const candidatas = all.filter((entry) => !virtuales.test(entry.name) && !entry.address.startsWith('169.254.'));
+	const candidatas = all.filter((entry) => !entry.isVirtual && !entry.address.startsWith('169.254.'));
 	return (candidatas[0] ?? all[0])?.address ?? '127.0.0.1';
 }
 
